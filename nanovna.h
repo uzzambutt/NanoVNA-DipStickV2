@@ -125,8 +125,11 @@
 #undef __CAPTURE_RLE8__
 #undef __USE_SERIAL_CONSOLE__
 #undef __USB_UID__
+#undef __REMOTE_DESKTOP__
+#undef __DIGIT_SEPARATOR__
 #undef DT_LITE_VERSION
-#define DT_LITE_VERSION "v2.3 - NanoVNA-H"
+#include "vna_modules/dt_version.h"
+#define DT_LITE_VERSION DT_NS_LITE_VERSION
 #endif
 // Add Z normalization feature
 //#define __VNA_Z_RENORMALIZATION__
@@ -1147,16 +1150,19 @@ void dt_ui_enter(void);             // switch from the classic screens to the DT
 void *plot_scratch_memory(uint32_t *size);
 void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points);
 #ifdef DT_LITE_SMITH
-// Shared transient RAM overlay across mutually exclusive views (Coax Test / Smith / TDR / LCR)
-enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR };
+// Shared transient RAM overlay across mutually exclusive views (Coax Test / Smith / TDR / LCR / Plot)
+enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR, DT_WORK_PLOT };
 typedef union {
   int16_t coax_open[101][2];
   uint8_t sm_old[SWEEP_POINTS_MAX][2];
-  uint8_t tdr[81];
-  uint8_t scratch[SWEEP_POINTS_MAX];
+  int8_t  tdr[81];
+  uint8_t scratch[SWEEP_POINTS_MAX * 2];
 } dt_work_buf_t;
 extern dt_work_buf_t dt_work_buf;
 extern uint8_t dt_work_owner;
+extern int32_t dt_edelay_ps;
+#define L_AVG_SHIFT 14
+#define L_AVG_MODE  ((config._vna_mode >> L_AVG_SHIFT) & 3)
 #endif
 #endif
 

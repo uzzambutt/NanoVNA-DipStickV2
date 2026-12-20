@@ -1222,6 +1222,21 @@ static void applyOffset(float data[2], float offset){
 #include "vna_modules/vna_renorm.c"
 #endif
 
+#ifdef DT_LITE_SMITH
+__attribute__((noinline)) static void sweep_sample_avg(int ch, int d0, float out[2]) {
+  int navg = 1 << (L_AVG_MODE > 2 ? 2 : L_AVG_MODE);
+  float s0 = 0.0f, s1 = 0.0f;
+  tlv320aic3204_select(ch);
+  for (int a = 0; a < navg; a++) {
+    DSP_START(a == 0 ? d0 : 0);
+    DSP_WAIT;
+    (*sample_func)(out);
+    s0 += out[0]; s1 += out[1];
+  }
+  out[0] = s0 / (float)navg;
+  out[1] = s1 / (float)navg;
+}
+#endif
 // main loop for measurement
 static bool sweep(bool break_on_operation, uint16_t mask)
 {
@@ -1252,6 +1267,14 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     }
     // CH0:REFLECTION, reset and begin measure
     if (mask & SWEEP_CH0_MEASURE) {
+#ifdef DT_LITE_SMITH
+      if (mask & SWEEP_APPLY_CALIBRATION)
+        cal_interpolate(interpolation_idx, frequency, c_data);
+      sweep_sample_avg(0, delay + st_delay, &data[0]);
+      delay = DELAY_CHANNEL_CHANGE;
+      if (mask & SWEEP_APPLY_CALIBRATION)
+        apply_CH0_error_term(data, c_data);
+#else
       tlv320aic3204_select(0);
       DSP_START(delay+st_delay);
       delay = DELAY_CHANNEL_CHANGE;
@@ -1265,9 +1288,17 @@ static bool sweep(bool break_on_operation, uint16_t mask)
       (*sample_func)(&data[0]);             // calculate reflection coefficient
       if (mask & SWEEP_APPLY_CALIBRATION)   // Apply calibration
         apply_CH0_error_term(data, c_data);
+#endif
     }
     // CH1:TRANSMISSION, reset and begin measure
     if (mask & SWEEP_CH1_MEASURE) {
+#ifdef DT_LITE_SMITH
+      if ((mask & SWEEP_APPLY_CALIBRATION) && !(mask & SWEEP_CH0_MEASURE))
+        cal_interpolate(interpolation_idx, frequency, c_data);
+      sweep_sample_avg(1, delay + st_delay, &data[2]);
+      if (mask & SWEEP_APPLY_CALIBRATION)
+        apply_CH1_error_term(data, c_data);
+#else
       tlv320aic3204_select(1);
       DSP_START(delay+st_delay);
       // Get calibration data, only if not do this in 0 channel wait
@@ -1280,6 +1311,7 @@ static bool sweep(bool break_on_operation, uint16_t mask)
       (*sample_func)(&data[2]);              // Measure transmission coefficient
       if (mask & SWEEP_APPLY_CALIBRATION)    // Apply calibration
         apply_CH1_error_term(data, c_data);
+#endif
     }
 #ifdef __VNA_Z_RENORMALIZATION__
     if (mask & SWEEP_USE_RENORMALIZATION)

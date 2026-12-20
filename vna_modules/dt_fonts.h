@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #ifdef DT_LITE_SMITH
-typedef struct { uint16_t off; uint8_t w, h; int8_t yo; uint8_t adv; } dt_glyph_t;
+typedef struct { uint32_t off:11, w:5, h:5, yo:5, adv:5; } dt_glyph_t;
 #else
 typedef struct { uint16_t off; uint8_t w, h; int8_t xo, yo; uint8_t adv; } dt_glyph_t;
 #endif

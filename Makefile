@@ -273,7 +273,11 @@ else
 endif
 # DipStick Lite with a Smith chart and no SD card support: make TARGET=F072 SMITH=1
 ifeq ($(SMITH),1)
+ DT_NS_VER := $(strip $(subst ",,$(VERSION)))
  UDEFS+= -DDT_LITE_SMITH -DCRT1_AREAS_NUMBER=1
+ ifneq ($(DT_NS_VER),)
+  UDEFS+= -DDT_NS_VERSION=\"$(DT_NS_VER)\"
+ endif
  USE_OPT := $(subst -Os,-Oz,$(USE_OPT)) -fno-jump-tables -flto-partition=one
  USE_LDOPT+= --sort-section=alignment
 endif

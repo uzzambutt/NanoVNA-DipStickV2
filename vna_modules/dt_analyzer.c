@@ -81,52 +81,29 @@ int8_t dt_itu = DT_ITU_R2;
 // Sources: IARU R1/R2/R3 HF plans, ARRL band plan (R2), Considerate Operator guide.
 //------------------------------------------------------------------------------
 #ifdef DT_LITE_SMITH
-// Base Region 2 table + sparse R1/R3 overrides (identical values, saves ~700 B flash on STM32F072)
-static const freq_t dt_mode_hz_r2[DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
-  /* 160m  */ { 1821500UL,  1805000UL,  1921500UL,  1885000UL,         0 },
-  /* 80m   */ { 3535000UL,  3585000UL,  3800000UL,  3885000UL,         0 },
-  /* 60m   */ { 5360500UL,  5360500UL,  5359000UL,         0,         0 },
-  /* 40m   */ { 7035000UL,  7097500UL,  7212500UL,  7290000UL,         0 },
-  /* 30m   */ {10115000UL, 10140000UL,         0,         0,         0 },
-  /* 20m   */ {14035000UL, 14082500UL, 14250000UL, 14286000UL,         0 },
-  /* 17m   */ {18084000UL, 18105000UL, 18139000UL,         0,         0 },
-  /* 15m   */ {21035000UL, 21090000UL, 21325000UL,         0,         0 },
-  /* 12m   */ {24905000UL, 24925000UL, 24960000UL,         0,         0 },
-  /* 10m   */ {28035000UL, 28110000UL, 28650000UL, 29100000UL, 29600000UL },
-  /* 6m    */ {50050000UL, 50700000UL, 50200000UL,         0, 52525000UL },
-  /* 2m    */ {144050000UL,145000000UL,144200000UL,        0,146520000UL },
-  /* 1.25m */ {222075000UL,223580000UL,222100000UL,        0,223500000UL },
-  /* 70cm  */ {432085000UL,        0, 432100000UL,         0,446000000UL },
-  /* 33cm  */ {902100000UL,        0, 902100000UL,         0,927500000UL },
-  /* 23cm  */ {1296100000UL,       0,1296100000UL,         0,1294500000UL },
-  /* LoRa433*/{        0, 433920000UL,         0,         0,         0 },
-  /* LoRa868*/{        0, 866500000UL,         0,         0,         0 },
-  /* LoRa915*/{        0, 915000000UL,         0,         0,         0 },
-  /* Air   */ {        0,         0,         0, 127500000UL,         0 },
-  /* MURS  */ {        0,         0,         0,         0, 153210000UL },
-  /* Marine*/ {        0,         0,         0,         0, 159012500UL },
-  /* GMRS  */ {        0,         0,         0,         0, 465137500UL },
-  /* CB    */ {        0,         0,  27385000UL,  27185000UL,         0 },
-#if DT_BAND_COUNT > 24
-  /* ADS978*/ {        0, 978000000UL,         0,         0,         0 },
-  /* ADS1090*/{        0,1090000000UL,         0,         0,         0 },
-#endif
+// Bit-exact 500 Hz packed sparse tables (saves ~420 B Flash on STM32F072)
+// bm = (band << 3) | mode, hi = f500 >> 16, lo = f500 & 0xFFFF
+static const struct { uint8_t bm, hi; uint16_t lo; } dt_mode_r2_p[] = {
+  {1,0,3643},{2,0,3610},{3,0,3843},{4,0,3770},{9,0,7070},{10,0,7170},{11,0,7600},{12,0,7770},
+  {17,0,10721},{18,0,10721},{19,0,10718},{25,0,14070},{26,0,14195},{27,0,14425},{28,0,14580},
+  {33,0,20230},{34,0,20280},{41,0,28070},{42,0,28165},{43,0,28500},{44,0,28572},{49,0,36168},
+  {50,0,36210},{51,0,36278},{57,0,42070},{58,0,42180},{59,0,42650},{65,0,49810},{66,0,49850},
+  {67,0,49920},{73,0,56070},{74,0,56220},{75,0,57300},{76,0,58200},{77,0,59200},{81,1,34564},
+  {82,1,35864},{83,1,34864},{85,1,39514},{89,4,25956},{90,4,27856},{91,4,26256},{93,4,30896},
+  {97,6,50934},{98,6,53944},{99,6,50984},{101,6,53784},{105,13,12202},{107,13,12232},{109,13,40032},
+  {113,27,34728},{115,27,34728},{117,28,19992},{121,39,36296},{123,39,36296},{125,39,33096},
+  {130,13,15872},{138,26,29064},{146,27,60528},{156,3,58392},{165,4,44276},{173,4,55881},
+  {181,14,12771},{187,0,54770},{188,0,54370},{194,29,55456},{202,33,17312},
 };
-static const struct { uint8_t band, region, mode; freq_t f; } dt_mode_ov[] = {
-  {  0, DT_ITU_R1, 1,   1824000UL }, {  0, DT_ITU_R1, 2,   1839000UL }, {  0, DT_ITU_R1, 4,   1855000UL },
-  {  1, DT_ITU_R1, 3,   3700000UL }, {  1, DT_ITU_R1, 4,         0UL },
-  {  3, DT_ITU_R1, 1,   7020000UL }, {  3, DT_ITU_R1, 2,   7074000UL }, {  3, DT_ITU_R1, 3,   7125000UL }, {  3, DT_ITU_R1, 4,         0UL },
-  {  5, DT_ITU_R1, 2,  14084500UL }, {  5, DT_ITU_R1, 3,  14231000UL },
-  {  7, DT_ITU_R1, 3,  21300500UL }, {  9, DT_ITU_R1, 3,  28660000UL },
-  { 10, DT_ITU_R1, 2,  50300000UL }, { 10, DT_ITU_R1, 5,  51510000UL },
-  { 11, DT_ITU_R1, 1, 144075000UL }, { 11, DT_ITU_R1, 2, 144900000UL }, { 11, DT_ITU_R1, 3, 144300000UL }, { 11, DT_ITU_R1, 5, 145500000UL },
-  { 13, DT_ITU_R1, 3, 432200000UL }, { 13, DT_ITU_R1, 5, 433500000UL },
-  {  0, DT_ITU_R3, 1,   1815000UL }, {  0, DT_ITU_R3, 2,   1835000UL }, {  0, DT_ITU_R3, 3,   1920000UL }, {  0, DT_ITU_R3, 4,   1855000UL },
-  {  1, DT_ITU_R3, 1,   3517500UL }, {  1, DT_ITU_R3, 2,   3573000UL }, {  1, DT_ITU_R3, 3,   3750000UL }, {  1, DT_ITU_R3, 4,         0UL },
-  {  3, DT_ITU_R3, 1,   7015000UL }, {  3, DT_ITU_R3, 2,   7074000UL }, {  3, DT_ITU_R3, 3,   7130000UL }, {  3, DT_ITU_R3, 4,         0UL },
-  {  4, DT_ITU_R3, 1,  10120000UL }, {  5, DT_ITU_R3, 2,  14090000UL }, {  5, DT_ITU_R3, 3,  14231000UL },
-  {  7, DT_ITU_R3, 3,  21300500UL }, {  9, DT_ITU_R3, 3,  28660000UL },
-  { 10, DT_ITU_R3, 2,  50300000UL }, { 11, DT_ITU_R3, 2, 144900000UL }, { 11, DT_ITU_R3, 5, 146500000UL }, { 13, DT_ITU_R3, 5, 433500000UL },
+// rhi = ((region == DT_ITU_R3) << 7) | (f500 >> 16)
+static const struct { uint8_t bm, rhi; uint16_t lo; } dt_mode_ov_p[] = {
+  {1,0,3648},{2,0,3678},{4,0,3710},{11,0,7400},{12,0,0},{25,0,14040},{26,0,14148},{27,0,14250},
+  {28,0,0},{42,0,28169},{43,0,28462},{59,0,42601},{75,0,57320},{82,1,35064},{85,1,37484},
+  {89,4,26006},{90,4,27656},{91,4,26456},{93,4,28856},{107,13,12432},{109,13,15032},{1,128,3630},
+  {2,128,3670},{3,128,3840},{4,128,3710},{9,128,7035},{10,128,7146},{11,128,7500},{12,128,0},
+  {25,128,14030},{26,128,14148},{27,128,14260},{28,128,0},{33,128,20240},{42,128,28180},
+  {43,128,28462},{59,128,42601},{75,128,57320},{82,129,35064},{90,132,27656},{93,132,30856},
+  {109,141,15032},
 };
 #else
 static const freq_t dt_mode_hz[3][DT_BAND_COUNT][DT_MODE_COUNT - 1] = {
@@ -281,12 +258,17 @@ freq_t dt_mode_target(int band, int mode) {
   if (mode <= DT_MODE_BAND || mode >= DT_MODE_COUNT)
     return dt_band_center(band);
 #ifdef DT_LITE_SMITH
+  uint8_t key = (uint8_t)(((uint8_t)band << 3) | (uint8_t)mode);
   if (dt_itu != DT_ITU_R2) {
-    for (unsigned i = 0; i < sizeof dt_mode_ov / sizeof dt_mode_ov[0]; i++)
-      if (dt_mode_ov[i].band == (uint8_t)band && dt_mode_ov[i].region == (uint8_t)dt_itu && dt_mode_ov[i].mode == (uint8_t)mode)
-        return dt_mode_ov[i].f;
+    uint8_t r3 = dt_itu == DT_ITU_R3 ? 0x80 : 0;
+    for (unsigned i = 0; i < sizeof dt_mode_ov_p / sizeof dt_mode_ov_p[0]; i++)
+      if (dt_mode_ov_p[i].bm == key && (dt_mode_ov_p[i].rhi & 0x80) == r3)
+        return ((((uint32_t)(dt_mode_ov_p[i].rhi & 0x7F) << 16) | dt_mode_ov_p[i].lo) * 500UL);
   }
-  return dt_mode_hz_r2[band][mode - 1];
+  for (unsigned i = 0; i < sizeof dt_mode_r2_p / sizeof dt_mode_r2_p[0]; i++)
+    if (dt_mode_r2_p[i].bm == key)
+      return ((((uint32_t)dt_mode_r2_p[i].hi << 16) | dt_mode_r2_p[i].lo) * 500UL);
+  return 0;
 #else
   return dt_mode_hz[dt_itu_table()][band][mode - 1];
 #endif
@@ -425,10 +407,22 @@ static void dt_rereference(const float *v, float *o) {
   o[1] = (ni * dr - nr * di) / d;
 }
 
+#ifdef DT_LITE_SMITH
+int32_t dt_edelay_ps = 0;
+#endif
 void dt_point(int i, float *gr, float *gi, float *r, float *x) {
   if (i < 0) i = 0;
   if (i >= sweep_points) i = sweep_points - 1;
-  const float *v = measured[0][i];
+  float v[2] = { measured[0][i][0], measured[0][i][1] };
+#ifdef DT_LITE_SMITH
+  if (dt_edelay_ps) {
+    // Rotate Gamma by e^(+j 4 pi f tau) to de-embed a one-way pigtail/cable delay (ps)
+    float s, c, w = 2.0f * (float)getFrequency(i) * ((float)dt_edelay_ps * 1e-12f);
+    vna_sincosf(w, &s, &c);
+    float nr = v[0] * c - v[1] * s, ni = v[1] * c + v[0] * s;
+    v[0] = nr; v[1] = ni;
+  }
+#endif
   float g[2];
   dt_rereference(v, g);
   *gr = g[0]; *gi = g[1];
@@ -687,6 +681,9 @@ void dt_tune_reset(void) { dt_tune_slot = -2; }
 int dt_tune_set(freq_t f) {
   int slot = dt_find_cal_slot(f, f);
   if (slot >= 0 && slot != dt_tune_slot) load_properties(slot);
+#ifdef DT_LITE_SMITH
+  else if (slot < 0) cal_status &= ~CALSTAT_APPLY;
+#endif
   dt_tune_slot = slot;
   set_sweep_points(SWEEP_POINTS_MIN);
   set_sweep_frequency(ST_CW, f);
@@ -726,7 +723,7 @@ int dt_import_old_cal(void) {
   const uint32_t hdr = offsetof(properties_t, _cal_data);
   const uint32_t len = hdr + CAL_TYPE_COUNT * DT_OLD_POINTS * 2 * sizeof(float);
   int done = 0;
-  for (int j = 0; j < DT_OLD_SLOTS; j++) {
+  for (int j = DT_OLD_SLOTS - 1; j >= 0; j--) {
     const uint8_t *src = (const uint8_t *)(DT_OLD_BASE + j * DT_OLD_SIZE);
     const properties_t *h = (const properties_t *)src;        // header fields only
     if (h->magic != PROPERTIES_MAGIC || !(h->_cal_status & CALSTAT_APPLY)) { DT_LOG("import %d: none", j); continue; }
@@ -758,6 +755,10 @@ int dt_import_old_cal(void) {
       }
     current_props._cal_sweep_points = n_new;
     if (current_props._sweep_points > SWEEP_POINTS_MAX) current_props._sweep_points = SWEEP_POINTS_MAX;
+    current_props._electrical_delay[0] = 0.0f;
+    current_props._electrical_delay[1] = 0.0f;
+    current_props._s21_offset = 0.0f;
+    current_props._mode &= ~DOMAIN_MODE;
     for (int m = 0; m < MARKERS_MAX; m++)                     // marker positions from the longer sweep
       if (current_props._markers[m].index >= n_new) current_props._markers[m].index = n_new - 1;
     current_props._reserved = DT_CAL_IMPORTED;

@@ -122,7 +122,9 @@ static struct { uint8_t _reserved; float _cal_data[5][SWEEP_POINTS_MAX][2]; } cu
 static int import_calls;
 static int dt_import_old_cal(void) { import_calls++; return 0; }
 
-static struct { uint8_t _reserved[4]; uint8_t _brightness; uint8_t _band_mode; uint32_t _harmonic_freq_threshold; } config = {{0}, 70, 0, 300000100U};
+static struct { uint8_t _reserved[4]; uint16_t _vna_mode; uint8_t _brightness; uint8_t _band_mode; uint32_t _harmonic_freq_threshold; } config = {{0}, 0, 70, 0, 300000100U};
+#define L_AVG_SHIFT 14
+#define L_AVG_MODE  ((config._vna_mode >> L_AVG_SHIFT) & 3)
 static int band_mode_set = -1;
 static void si5351_set_band_mode(uint16_t t) { band_mode_set = t; }
 static properties_t slots[SAVEAREA_MAX]; static bool slot_used[SAVEAREA_MAX];
@@ -166,12 +168,12 @@ static void plot_set_measure_mode(int m) { measure_mode = m; }
 static void request_to_redraw(int f) { (void)f; }
 static const properties_t *get_properties(int id) { return slot_used[id] ? &slots[id] : NULL; }
 #ifdef DT_LITE_SMITH
-enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR };
+enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR, DT_WORK_PLOT };
 typedef union {
   int16_t coax_open[101][2];
   uint8_t sm_old[SWEEP_POINTS_MAX][2];
-  uint8_t tdr[81];
-  uint8_t scratch[SWEEP_POINTS_MAX];
+  int8_t  tdr[81];
+  uint8_t scratch[SWEEP_POINTS_MAX * 2];
 } dt_work_buf_t;
 #endif
 static bool dt_sweep_fresh;
@@ -326,18 +328,33 @@ static void sim_sweep(void) {
     double complex g = (cal_status & CALSTAT_APPLY) ? part_gamma(attached, f) : raw_reading(attached, f);
     if (glitch && sweep_points > 50 && (i == 23 || i == 117)) g = -g;   // one-point spikes, as at a generator mode change
     measured[0][i][0] = creal(g); measured[0][i][1] = cimag(g);
-    // Simulated PORT 2 (S21): mode 0 = -0.6 dB thru jumper, mode 1 = 14.2 MHz bandpass filter (-1.4 dB passband)
-    double complex s21 = pow(10.0, -0.6 / 20.0);
+    // Simulated PORT 2 (S21): mode 0 = -0.6 dB thru jumper (with phase lag), 1 = 14.2 MHz BPF, 2 = 10 MHz BVD Xtal, 3 = Choke (-28 dB), 4 = LPF, 5 = Notch
+    double complex jph = cexp(-I * 0.8);
+    double complex s21 = pow(10.0, -0.6 / 20.0) * jph;
     if (sim_s21_mode == 1) {
       double df = (f - 14.20e6) / 180e3;
       double att_db = 1.4 + 20.0 * log10(1.0 + df * df);
-      s21 = pow(10.0, -(att_db + 0.6) / 20.0) * cexp(-I * 2.2 * atan(df));
+      s21 = pow(10.0, -(att_db + 0.6) / 20.0) * cexp(-I * 2.2 * atan(df)) * jph;
     } else if (sim_s21_mode == 2) {
       // Butterworth-Van Dyke 10.000 MHz quartz crystal in 50 ohm S21 fixture
       double w = 2 * M_PI * f;
       double complex zm = 28.0 + I * (w * 12e-3 - 1.0 / (w * 21.1086e-15));
       double complex zx = 1.0 / (1.0 / zm + I * w * 5.0e-12);
-      s21 = (100.0 / (100.0 + zx)) * pow(10.0, -0.6 / 20.0);
+      s21 = (100.0 / (100.0 + zx)) * pow(10.0, -0.6 / 20.0) * jph;
+    } else if (sim_s21_mode == 3) {
+      // Common-mode ferrite choke: Zcm = 2400 + j1200 ohm (~28 dB choking)
+      double complex zcm = 2400.0 + I * 1200.0 * (f / 14.2e6);
+      s21 = (100.0 / (100.0 + zcm)) * pow(10.0, -0.6 / 20.0) * jph;
+    } else if (sim_s21_mode == 4) {
+      // Sharp low-pass filter with -3 dB cutoff Fc = 14.15 MHz across the 700 kHz 20m sweep
+      double x = f / 14.15e6;
+      double mag = 1.0 / sqrt(1.0 + pow(x, 120.0));
+      s21 = mag * pow(10.0, -0.6 / 20.0) * jph;
+    } else if (sim_s21_mode == 5) {
+      // Band-stop / Notch filter at 14.18 MHz (-25 dB deep)
+      double df = (f - 14.18e6) / 40e3;
+      double mag = (0.056 + df * df) / (1.0 + df * df);
+      s21 = mag * pow(10.0, -0.6 / 20.0) * jph;
     }
     measured[1][i][0] = (float)creal(s21); measured[1][i][1] = (float)cimag(s21);
   }
@@ -418,7 +435,8 @@ static void lcd_line(int x0, int y0, int x1, int y1) {
 }
 #define plot_printf snprintf
 #ifdef DT_LITE_SMITH
-#define DT_LITE_VERSION "v2.3 - NanoVNA-H"
+#include "../../vna_modules/dt_version.h"
+#define DT_LITE_VERSION DT_NS_LITE_VERSION
 #else
 #define DT_LITE_VERSION "LITE 0.16"
 #endif
@@ -679,13 +697,13 @@ int main(int argc, char **argv) {
   tap(120, 40); expect("tap hero on LogMag jumps to MIN dip", L.marker >= 0 && L.marker < sweep_points);
   keyl("CHART"); loop_once(); expect("CHART key cycles LogMag -> SWR", L.view == LV_CHART);
   // Test Sweep Hold / Live Min Envelope + Fine SWR Zoom (1-2) + MIN pill on SWR Chart
-  tap(145, 268); loop_once(); expect("HOLD pill captures ghost trace", l_ghost_ok() && !L.ghost_env);
+  tap(125, 268); loop_once(); expect("HOLD pill captures ghost trace", l_ghost_ok_k(0) && !L.ghost_env);
   res[0].fr = 14.28e6; loop_once(); screen("chart_ghost");
   live_check("chart with ghost trace");
-  tap(145, 268); loop_once(); expect("second tap switches ghost to live MIN envelope", l_ghost_ok() && L.ghost_env);
+  tap(125, 268); loop_once(); expect("second tap switches ghost to live MIN envelope", l_ghost_ok_k(0) && L.ghost_env);
   res[0].fr = 14.10e6; loop_once();
-  tap(95, 268); expect("MIN pill jumps marker to dip", dt_swr_point(L.marker) <= 1.55f);
-  tap(145, 268); expect("third tap clears ghost trace", !l_ghost_ok() && !L.ghost_env);
+  tap(84, 268); expect("MIN pill jumps marker to dip", dt_swr_point(L.marker) <= 1.55f);
+  tap(125, 268); expect("third tap clears ghost trace", !l_ghost_ok_k(0) && !L.ghost_env);
   tap(10, 140); loop_once(); expect("tap Y-axis toggles Fine SWR Zoom (1-2)", L.swr_zoom == 1);
   screen("swr_zoom");
   live_check("swr 1-2 zoom");
@@ -771,8 +789,13 @@ int main(int argc, char **argv) {
       printf("     Tune held 5 s: %d steps\n", n);
       expect("held 5 s in Tune: speeds up (more than 50 steps)", n > 50); }
     long_push(); L.sel = LM_CHECK; push(); loop_once();
+#ifdef DT_LITE_SMITH
+    { freq_t t0 = dt_target_freq; int b = dt_band, sv = config_saves; jog_hold(1, 1400);
+      expect("Antenna Check jog hold slides TARGET without changing band or flash", dt_band == b && dt_target_freq > t0 && config_saves == sv); }
+#else
     { int b = dt_band, sv = config_saves; jog_hold(1, 2000);
       expect("Antenna Check band: no repeat (each band is saved)", dt_band == (b + 1) % DT_BAND_COUNT && config_saves <= sv + 1); }
+#endif
     long_push(); L.sel = LM_CABLE; push();
     { int c = L_CFG_COAX; jog_hold(1, 2000); expect("Cable Check coax: no repeat (each step is saved)", L_CFG_COAX == (c + 1) % L_COAX_COUNT); }
     l_open_band(5);
@@ -1187,18 +1210,30 @@ int main(int argc, char **argv) {
   {
     // RF Tools submenu
     l_go(LV_MENU, LM_TOOLS); push(); expect("RF Tools open", L.view == LV_TOOLS); screen("rf_tools");
-    // S21 Through: THRU 0 dB normalization + bandpass filter BW/Q + PEAK jump + S21 Phase
+    // S21 Through: complex THRU 0 dB + 0 deg normalization + bandpass filter BW/Q + PEAK jump + S21 Phase
     sim_s21_mode = 0; l_open_band(5); l_go(LV_S21, 0); loop_once();
-    keyl("THRU"); expect("S21 THRU captured", l_s21_ref_valid() && fabsf(l_s21_db(50)) < 0.05f);
+    keyl("THRU"); expect("S21 complex THRU zeros both Mag & Phase", l_s21_ref_valid() && fabsf(l_s21_db(50)) < 0.05f && fabsf(l_s21_phase_deg(50)) < 0.05f);
     sim_s21_mode = 1; loop_once();
-    tap(96, 268); loop_once();
-    expect("S21 PEAK jumps to filter passband near 14.2 MHz", fabsf((float)getFrequency(L.marker) - 14.20e6f) < 30000.0f && fabsf(l_s21_db(L.marker) + 1.4f) < 0.4f);
+    tap(120, 40); loop_once();
+    expect("S21 hero tap jumps to filter passband near 14.2 MHz", fabsf((float)getFrequency(L.marker) - 14.20e6f) < 30000.0f && fabsf(l_s21_db(L.marker) + 1.4f) < 0.4f);
     screen("s21_through");
     live_check("s21 through");
-    tap(146, 268); loop_once(); expect("PHS pill toggles S21 Phase trace", L.s21_phase == 1);
+    // S21 Peak-Hold Max Envelope (HOLD -> ENV -> CLR)
+    tap(90, 268); loop_once(); expect("S21 HOLD captures ghost trace", l_ghost_ok_k(1) && !L.ghost_env);
+    tap(90, 268); loop_once(); expect("S21 ENV enables peak-hold max envelope", l_ghost_ok_k(1) && L.ghost_env);
+    tap(90, 268); loop_once(); expect("S21 CLR clears ghost trace", !l_ghost_ok_k(1) && !L.ghost_env);
+    // S21 Phase & Delta Marker
+    tap(132, 268); loop_once(); expect("PHS pill toggles S21 Phase trace", L.s21_phase == 1);
     screen("s21_phase");
     live_check("s21 phase");
-    tap(146, 268); loop_once(); expect("MAG pill returns to S21 Mag", L.s21_phase == 0);
+    tap(132, 268); loop_once(); expect("MAG pill returns to S21 Mag", L.s21_phase == 0);
+    // Auto Filter Topology (LPF + Notch)
+    sim_s21_mode = 4; loop_once();
+    { int pi; float pk, bw, qv; l_s21_bw_q(&pi, &pk, &bw, &qv);
+      expect("S21 LPF auto-detects -3 dB cutoff near 14.15 MHz", l_s21_fc_hi > 14050000U && l_s21_fc_hi < 14250000U && !l_s21_fc_lo); }
+    sim_s21_mode = 5; loop_once();
+    { int pi; float pk, bw, qv; l_s21_bw_q(&pi, &pk, &bw, &qv);
+      expect("S21 Notch auto-detects notch near 14.18 MHz", pk - l_s21_min_db > 15.0f && fabsf((float)getFrequency(l_s21_min_i) - 14.18e6f) < 30000.0f); }
     sim_s21_mode = 0;
     // Custom Sweep: quick presets + custom keypad start/stop + launch SWEEP
     l_go(LV_CUSTOM, 0); loop_once(); screen("custom_sweep");
@@ -1291,6 +1326,115 @@ int main(int argc, char **argv) {
     keyl("SPAN"); expect("Xtal SPAN opens Custom Sweep targeting XTAL", L.view == LV_CUSTOM && L.cust_from == LV_XTAL);
     keyl("XTAL"); expect("Custom Sweep XTAL key returns to Xtal Analyzer", L.view == LV_XTAL);
     sim_s21_mode = 0;
+    // 14. v2.4.0 Complete Mega-Release Verification
+    printf("14. v2.4.0 Mega-Release (Upstream 0.18, N-El PVC Ant Designer, Choke, Delta/EDelay, Stub, TDR Pol, Sweep Avg)\n");
+    // 14a. Upstream 0.18: ADS-B/23cm covers 23cm (1240-1300 MHz), OPEN==SHORT refusal (no IGNORE), Tune NO CAL, Check jog TARGET
+    expect("ADS-B/23cm cal range covers 940-1300 MHz", l_cal_ranges[3].lo == 940000000U && l_cal_ranges[3].hi == 1300000000U);
+    {
+      bool keep3 = slot_used[3];
+      l_cal_begin(3); attached = PART_OPEN; keyl("MEASURE"); attached = PART_SHORT; keyl("MEASURE"); attached = PART_LOAD; keyl("MEASURE");
+      expect("ADS-B/23cm calibrated in slot 3", L.view == LV_CAL_DONE && slot_used[3]);
+      expect("23cm, ADS-B 978, ADS-B 1090 all covered by slot 3", dt_band_cal_slot(15) == 3 && dt_band_cal_slot(24) == 3 && dt_band_cal_slot(25) == 3);
+      // OPEN == SHORT refusal (OPEN, OPEN, IGNORE, LOAD -> cal_warn == 5, NO IGNORE!)
+      l_cal_begin(0); attached = PART_OPEN; keyl("MEASURE"); keyl("MEASURE");
+      expect("OPEN at SHORT warns", L.cal_warn == 1);
+      keyl("IGNORE"); attached = PART_LOAD; keyl("MEASURE");
+      expect("OPEN==SHORT refused at LOAD with cal_warn==5 and NO IGNORE", L.view == LV_CAL_STEP && L.cal_warn == 5 && !sim_keys[1]);
+      l_key(1); expect("pressing key 1 cannot bypass cal_warn==5", L.view == LV_CAL_STEP && L.cal_warn == 5);
+      keyl("REDO"); expect("REDO restarts at OPEN", L.cal_step == 0 && !L.cal_warn);
+      slot_used[3] = keep3;
+      attached = PART_ANTENNA;
+    }
+    // Tune Mode NO CAL fallback + recovery
+    L.tune_f = 14200000; l_tune_open(); L.tune_f = 146000000; l_tune_apply(); loop_once();
+    expect("Tune Mode clears CALSTAT_APPLY on uncal freq", !l_cal_ok());
+    L.tune_f = 14200000; l_tune_apply(); loop_once();
+    expect("Tune Mode restores CALSTAT_APPLY on cal freq", l_cal_ok());
+    l_tune_leave();
+    // Antenna Check jog adjusts TARGET within sweep + NO DIP when SWR >= 10
+    l_open_band(5); l_go(LV_CHECK, 0); loop_once();
+    { freq_t t0 = dt_target_freq; jog(1); expect("Check jog moves TARGET up within sweep", dt_target_freq > t0 && dt_band == 5); }
+    { typeof(res[0]) kr = res[0]; res[0].rr = 800; res[0].q = 2; loop_once();
+      expect("High SWR >= 10 analyzed without crash", L.res.swr >= 10.0f); res[0] = kr; }
+    // X = 0 resonance markers on Smith & R + jX + Electrical Delay + Delta Marker
+    l_open_band(5); res[0].fr = 14.05e6; res[0].rr = 55; l_go(LV_SMITH, 0); loop_once();
+    { float rx[4]; freq_t rf[4]; int nr = l_res_find(rx, rf, 4);
+      expect("X=0 resonance marker found near 14.05 MHz", nr >= 1 && fabsf((float)rf[0] - 14.05e6f) < 50000.0f); }
+    // Delta Marker on Smith & SWR Chart
+    tap(212, 268); loop_once(); expect("dM pill locks Delta Marker on Smith", L.mk_ref == L.marker);
+    jog(5); loop_once(); screen("smith_delta");
+    tap(212, 268); expect("second tap clears Delta Marker", L.mk_ref == -1);
+    // Electrical Delay (ps/ns) on Smith
+    { float gr0, gi0, r0, x0, gr1, gi1, r1, x1;
+      dt_point(50, &gr0, &gi0, &r0, &x0);
+      tap(170, 268); expect("DLY pill opens PORT DELAY keypad", L.view == LV_KEYPAD && L.kp_target == LKP_DELAY);
+      for (const char *q = "1.5"; *q; q++) l_kp_press(*q);
+      keyl("ns"); expect("1.5 ns -> 1500 ps electrical delay applied", L.view == LV_SMITH && dt_edelay_ps == 1500);
+      dt_point(50, &gr1, &gi1, &r1, &x1);
+      expect("Electrical delay rotates Gamma phase", fabsf(gr1 - gr0) > 0.01f || fabsf(gi1 - gi0) > 0.01f);
+      tap(170, 268); keyl("ZERO"); expect("ZERO clears electrical delay", dt_edelay_ps == 0 && L.view == LV_SMITH); }
+    // Coax Stub-Match Tab on LV_MATCH
+    l_match_open(LV_TOOLS, 14200000, 25.0f, -30.0f);
+    keyl("STUB"); expect("STUB key switches L-Match to Coax Stub tab", L.match_stub == 1);
+    screen("match_stub");
+    keyl("L-NET"); expect("L-NET returns to L-Match tab", L.match_stub == 0);
+    // TDR Open (+G) vs Short (-G) polarity & multi-peak jump
+    attached = PART_CABLE; cab_len = 15.39; cab_vf = 0.66; cab_k = 0.173; cab_end = 1;
+    l_set_coax(0); L.tdr_zoom = 2; l_go(LV_TDR, 0); keyl("MEASURE");
+    expect("TDR open coax shows positive (+G) polarity", L.tdr_ok && l_tdr[L.marker] > 20);
+    cab_end = -1; keyl("MEASURE");
+    expect("TDR shorted coax shows negative (-G) polarity", L.tdr_ok && l_tdr[L.marker] < -20);
+    tap(95, 268); expect("TDR PEAK pill jumps cleanly", L.marker >= 3 && L.marker < L_TDR_N);
+    attached = PART_ANTENNA;
+    // Common-Mode Choke Check (LV_CHOKE)
+    sim_s21_mode = 0; l_open_band(5); l_go(LV_CHOKE, 0); loop_once();
+    keyl("THRU"); sim_s21_mode = 3; loop_once();
+    expect("Choke Check measures ~28 dB / >2 kOhm (PASS)", L.view == LV_CHOKE && -l_s21_db(50) > 25.0f);
+    screen("choke_check");
+    live_check("choke check");
+    sim_s21_mode = 0;
+    // Dynamic N-Element (2..10) Tape-Measure / PVC Antenna Designer + Build-Test-Tune Loop
+    L.des_freq = 146000000U; L.des_type = 0; L.des_n = 3; L.des_mat = 0; L.des_cm = 0; L.des_top = 0;
+    l_go(LV_ANT_DESIGN, 0); loop_once();
+    { float lam = 299792458.0f / 146.0e6f, sc = l_des_scorr(lam, 0, NULL);
+      float rl, rp, dl, dp, d1l, d1p;
+      l_des_yagi_el(0, 3, lam, sc, &rl, &rp);
+      l_des_yagi_el(1, 3, lam, sc, &dl, &dp);
+      l_des_yagi_el(2, 3, lam, sc, &d1l, &d1p);
+      float rin = rl * 39.37008f, din = dl * 39.37008f, d1in = d1l * 39.37008f, bmin = d1p * 39.37008f;
+      expect("2m 3-El 1\" Tape PVC Yagi dimensions match WB2HOL/DL6WU",
+             rin > 39.0f && rin < 42.0f && din > 35.5f && din < 38.5f && d1in > 33.0f && d1in < 36.0f && bmin > 29.0f && bmin < 33.0f); }
+    screen("ant_design_yagi");
+    // Step to 7-element 70cm Tape Yagi + scroll table via jog
+    L.des_freq = 435000000U;
+    for (int i = 0; i < 4; i++) keyl("EL +");
+    expect("EL + stepped Yagi to 7 elements", L.des_n == 7);
+    jog(1); expect("Jog scrolls 7-El Yagi cut table", L.des_top == 1);
+    screen("ant_design_yagi7");
+    // Step all the way to 10 elements & wrap to 2
+    for (int i = 0; i < 3; i++) keyl("EL +");
+    expect("Yagi reaches 10 elements", L.des_n == 10);
+    keyl("EL +"); expect("Yagi wraps back to 2 elements", L.des_n == 2);
+    // Cycle templates to Moxon (PVC) & test IN/CM + Keypad frequency
+    keyl("TYPE"); expect("TYPE -> 1/2 Dipole", L.des_type == 1);
+    keyl("TYPE"); expect("TYPE -> 1/4 GP", L.des_type == 2);
+    keyl("TYPE"); expect("TYPE -> Moxon PVC", L.des_type == 3);
+    L.des_freq = 146000000U; L.dirty = true; loop_once(); screen("ant_design_moxon");
+    tap(195, 75); expect("CM/MM pill toggles metric units", L.des_cm == 1);
+    tap(195, 75); expect("INCHES pill restores imperial units", L.des_cm == 0);
+    tap(100, 40); expect("Tap freq opens Antenna Freq keypad", L.view == LV_KEYPAD && L.kp_target == LKP_DESIGN);
+    for (const char *q = "14.2"; *q; q++) l_kp_press(*q);
+    keyl("MHz"); expect("Antenna Freq set to 14.2 MHz", L.view == LV_ANT_DESIGN && L.des_freq == 14200000U);
+    // 1-tap TEST launches Antenna Check with physical cut guidance active!
+    L.des_type = 1; res[0].fr = 13.95e6; res[0].rr = 52;
+    keyl("TEST"); loop_once();
+    expect("TEST launches Antenna Check with physical trim active", L.view == LV_CHECK && L.des_active == 1 && dt_target_freq == 14200000U);
+    screen("check_des_trim");
+    // Sweep Averaging (1x / 2x / 4x) in Settings
+    l_go(LV_SETTINGS, SX(LM_AVG)); push(); expect("Sweep avg -> 2x", L_AVG_MODE == 1 && !strcmp(l_menu_value(LM_AVG), "2x"));
+    push(); expect("Sweep avg -> 4x", L_AVG_MODE == 2 && !strcmp(l_menu_value(LM_AVG), "4x"));
+    push(); expect("Sweep avg -> 1x", L_AVG_MODE == 0 && !strcmp(l_menu_value(LM_AVG), "1x"));
+    expect("Single-source DT_LITE_VERSION matches v2.4.0", !strcmp(DT_LITE_VERSION, "v2.4.0 - NanoVNA-H"));
     l_open_band(5); l_go(LV_MENU, 0);
   }
 #endif

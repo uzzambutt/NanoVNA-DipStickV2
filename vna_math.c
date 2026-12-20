@@ -707,6 +707,9 @@ float vna_atan2f (float y, float x) {
 
 // Return atan(x, y) value in degree (-180 ... +180)
 float vna_atan2f_deg(float y, float x) {
+#ifdef DT_LITE_SMITH
+  return vna_atan2f(y, x) * (180.0f / VNA_PI);
+#else
   union {float f; int32_t i;} ux = {x}; x = vna_fabsf(x);
   union {float f; int32_t i;} uy = {y}; y = vna_fabsf(y);
   if (x == 0.0f && y == 0.0f)
@@ -733,6 +736,7 @@ float vna_atan2f_deg(float y, float x) {
   if (ux.i < 0) r = 180.0f - r;
   if (uy.i < 0) r = -r;
   return r;
+#endif
 }
 #endif
 

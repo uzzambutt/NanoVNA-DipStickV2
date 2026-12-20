@@ -126,7 +126,7 @@
 #undef __USE_SERIAL_CONSOLE__
 #undef __USB_UID__
 #undef DT_LITE_VERSION
-#define DT_LITE_VERSION "v2.2 - NanoVNA-H"
+#define DT_LITE_VERSION "v2.3 - NanoVNA-H"
 #endif
 // Add Z normalization feature
 //#define __VNA_Z_RENORMALIZATION__

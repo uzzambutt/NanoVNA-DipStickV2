@@ -43,14 +43,16 @@ static float swr(int i, const float *v) {
 // Impedance is the same whatever the reference: always from the 50 ohm data
 static float resistance(int i, const float *v) {
   (void)i;
-  float dr = 1.0f - v[0], di = -v[1];
-  return vna_fabsf(2.0f * 50.0f * dr / get_l(dr, di) - 50.0f);
+  float dr = 1.0f - v[0], di = -v[1], l = get_l(dr, di);
+  if (l < 1e-12f) return INFINITY;
+  return vna_fabsf(2.0f * 50.0f * dr / l - 50.0f);
 }
 
 static float reactance(int i, const float *v) {
   (void)i;
-  float dr = 1.0f - v[0], di = -v[1];
-  return -2.0f * 50.0f * di / get_l(dr, di);
+  float dr = 1.0f - v[0], di = -v[1], l = get_l(dr, di);
+  if (l < 1e-12f) return INFINITY;
+  return -2.0f * 50.0f * di / l;
 }
 
 #ifndef DT_LITE_SMITH

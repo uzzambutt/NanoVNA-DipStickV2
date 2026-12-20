@@ -418,7 +418,7 @@ static void lcd_line(int x0, int y0, int x1, int y1) {
 }
 #define plot_printf snprintf
 #ifdef DT_LITE_SMITH
-#define DT_LITE_VERSION "v2.2 - NanoVNA-H"
+#define DT_LITE_VERSION "v2.3 - NanoVNA-H"
 #else
 #define DT_LITE_VERSION "LITE 0.16"
 #endif
@@ -839,7 +839,8 @@ int main(int argc, char **argv) {
     keyl("GROUP"); expect("GROUP key steps to LoRa group", L.band_grp == 2 && l_list_len() == 3);
     keyl("GROUP"); expect("GROUP key steps to Services group (with ADS-B 978/1090)", L.band_grp == 3 && l_list_len() == 7);
     keyl("GROUP"); expect("GROUP key wraps back to HF group", L.band_grp == 0);
-    keyl("NEXT"); expect("NEXT pages HF list to 10m", L.sel == L_BAND_ROWS && L.top == L_BAND_ROWS);
+    keyl("NEXT"); expect("NEXT pages HF list to 10m with zero blank rows", L.sel == L_BAND_ROWS && L.top == 10 - L_BAND_ROWS);
+    keyl("NEXT"); expect("NEXT wraps cleanly back to 160m", L.sel == 0 && L.top == 0);
     long_push(); L.sel = LM_CAL; push(); expect("calibrate list open (4 presets incl. ADS-B)", L.view == LV_CAL_SETUP && l_list_len() == 4);
     keyl("DOWN"); expect("a list that fits on one page: DOWN still moves one row", L.sel == 1);
     keyl("UP"); expect("and UP one row", L.sel == 0);
@@ -1268,18 +1269,27 @@ int main(int argc, char **argv) {
     live_check("lcr meter");
     keyl("SRF"); loop_once();
     expect("SRF key jumps marker to self-resonance near 14.18 MHz", fabsf((float)getFrequency(L.marker) - 14.18e6f) < 60000.0f);
-    // TDR Visual Cable Fault Graph (simulated 50 ft RG-58 open coax)
+    // TDR Visual Cable Fault Graph (simulated 50 ft RG-58 open coax + 1x alias-free check)
     attached = PART_CABLE; cab_len = 15.39; cab_vf = 0.66; cab_k = 0.173; cab_end = 1;
     l_set_coax(0); L.tdr_zoom = 2; l_go(LV_TDR, 0);
     keyl("MEASURE"); expect("TDR finds ~50 ft open coax reflection peak", L.tdr_ok && fabsf(l_tdr_pk_m * 3.28084f - 50.5f) < 6.0f);
     screen("tdr_fault");
-    // Quartz Crystal (Xtal) Analyzer (simulated 10.000 MHz BVD crystal on S21)
+    // Verify 1x zoom with NOTHING connected has zero 1100 ft alias peak!
+    attached = PART_OPEN; L.tdr_zoom = 0; l_tdr_measure();
+    expect("TDR 1x open port has no false end-of-span alias peak", L.tdr_ok && l_tdr_pk_mag < 0.15f);
+    // Verify LV_KEYPAD OOB touch y = 281 is safely ignored
+    l_kp_open(LKP_TUNE); tap(120, 281);
+    expect("keypad OOB y=281 ignored safely", L.view == LV_KEYPAD && L.kp[0] == 0);
+    keyl("BACK");
+    // Quartz Crystal (Xtal) Analyzer (simulated 10.000 MHz BVD crystal on S21, 50 ohm Rm & unloaded Qu)
     attached = PART_ANTENNA; sim_s21_mode = 0;
     L.cust_f0 = 9990000; L.cust_f1 = 10035000; l_custom_launch(LV_XTAL); loop_once();
     keyl("THRU"); sim_s21_mode = 2; loop_once();
-    expect("Xtal Analyzer measures 10.000 MHz crystal Fs/Fp/Q", L.view == LV_XTAL && L.have);
+    expect("Xtal Analyzer measures 10.000 MHz crystal Fs/Fp/Qu", L.view == LV_XTAL && L.have);
     screen("xtal_analyzer");
     live_check("xtal analyzer");
+    keyl("SPAN"); expect("Xtal SPAN opens Custom Sweep targeting XTAL", L.view == LV_CUSTOM && L.cust_from == LV_XTAL);
+    keyl("XTAL"); expect("Custom Sweep XTAL key returns to Xtal Analyzer", L.view == LV_XTAL);
     sim_s21_mode = 0;
     l_open_band(5); l_go(LV_MENU, 0);
   }

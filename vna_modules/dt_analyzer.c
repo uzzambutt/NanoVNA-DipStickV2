@@ -415,13 +415,14 @@ float dt_port_z(void) { return (DT_CFG_FLAGS_RAW & DT_FLAG_Z75) ? 75.0f : 50.0f;
 static void dt_rereference(const float *v, float *o) {
   float z = dt_port_z();
   if (z == 50.0f) { o[0] = v[0]; o[1] = v[1]; return; }
-  // Z = 50 (1 + G) / (1 - G), then G' = (Z - z) / (Z + z)
-  float dr = 1.0f - v[0], di = -v[1], l = dr * dr + di * di;
-  if (l < 1e-12f) { o[0] = 1; o[1] = 0; return; }
-  float zr = 50.0f * (2.0f * dr / l - 1.0f), zi = 50.0f * (2.0f * v[1] / l);
-  float nr = zr - z, mr = zr + z, ml = mr * mr + zi * zi;
-  o[0] = (nr * mr + zi * zi) / ml;
-  o[1] = (zi * mr - nr * zi) / ml;
+  // Direct singularity-free Mobius transform: G' = (G - k) / (1 - k * G), k = (z - 50)/(z + 50)
+  float k = (z - 50.0f) / (z + 50.0f);
+  float nr = v[0] - k, ni = v[1];
+  float dr = 1.0f - k * v[0], di = -k * v[1];
+  float d = dr * dr + di * di;
+  if (d < 1e-12f) { o[0] = 1.0f; o[1] = 0.0f; return; }
+  o[0] = (nr * dr + ni * di) / d;
+  o[1] = (ni * dr - nr * di) / d;
 }
 
 void dt_point(int i, float *gr, float *gi, float *r, float *x) {
@@ -500,6 +501,7 @@ int dt_cal_slot_for(freq_t lo, freq_t hi) { return dt_find_cal_slot(lo, hi); }
 // (0) or short (180 deg), and the size gives the loss: half the return loss.
 //------------------------------------------------------------------------------
 static float dt_wrap(float a) {
+  if (!(a > -1e6f && a < 1e6f)) return 0.0f;
   while (a >  VNA_PI) a -= 2 * VNA_PI;
   while (a < -VNA_PI) a += 2 * VNA_PI;
   return a;
@@ -510,7 +512,15 @@ static float dt_loss_at(freq_t f) {
   if (frequency1 > frequency0 && f > frequency0)
     i = f >= frequency1 ? n - 1 : (int)((uint64_t)(f - frequency0) * (n - 1) / (frequency1 - frequency0));
   float m = 0; int k = 0;                            // average a few points: steadier
-  for (int j = i - 2; j <= i + 2; j++) if (j >= 0 && j < n) { m += vna_sqrtf(measured[0][j][0] * measured[0][j][0] + measured[0][j][1] * measured[0][j][1]); k++; }
+  for (int j = i - 2; j <= i + 2; j++) if (j >= 0 && j < n) {
+#ifdef DT_LITE_SMITH
+    float g[2]; dt_rereference(measured[0][j], g);
+    m += vna_sqrtf(g[0] * g[0] + g[1] * g[1]);
+#else
+    m += vna_sqrtf(measured[0][j][0] * measured[0][j][0] + measured[0][j][1] * measured[0][j][1]);
+#endif
+    k++;
+  }
   m /= k;
   if (m > 1) m = 1;
   if (m < 1e-4f) m = 1e-4f;
@@ -526,7 +536,11 @@ void dt_cable_analyze(dt_cable_t *c, freq_t f_lo, freq_t f_hi) {
   // Least squares on the unwrapped phase against frequency (MHz, for float range)
   float prev = 0, unw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, mag = 0, maxstep = 0;
   for (int i = 0; i < n; i++) {
+#ifdef DT_LITE_SMITH
+    float v[2]; dt_rereference(measured[0][i], v);
+#else
     const float *v = measured[0][i];
+#endif
     float ph = vna_atan2f(v[1], v[0]);
     if (i) {
       float d = dt_wrap(ph - prev);

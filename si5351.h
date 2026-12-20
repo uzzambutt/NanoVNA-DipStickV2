@@ -77,6 +77,9 @@
 void si5351_init(void);
 void si5351_disable_output(void);
 void si5351_enable_output(void);
+#ifdef DT_LITE_SMITH
+void si5351_rf_output(bool enable);
+#endif
 
 void si5351_set_frequency_offset(int32_t offset);
 int  si5351_set_frequency(uint32_t freq, uint8_t drive_strength);

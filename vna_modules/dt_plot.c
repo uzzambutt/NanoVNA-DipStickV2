@@ -53,6 +53,7 @@ static float reactance(int i, const float *v) {
   return -2.0f * 50.0f * di / get_l(dr, di);
 }
 
+#ifndef DT_LITE_SMITH
 //------------------------------------------------------------------------------
 // Trace names and default scales, for the USB shell's trace command
 //------------------------------------------------------------------------------
@@ -93,6 +94,7 @@ const char *get_trace_typename(int t, int marker_smith_format) {
   (void)marker_smith_format;
   return trace_info_list[t].name;
 }
+#endif
 
 //------------------------------------------------------------------------------
 // The analyzer, then drawing: DipStick owns the whole screen

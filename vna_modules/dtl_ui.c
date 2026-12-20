@@ -152,15 +152,15 @@ enum {
 // Extended Charts build: 10-row Main Menu (fits on one screen) + RF Tools submenu + expanded Settings
 enum {
   LM_CHECK, LM_TUNE, LM_CHART, LM_SMITH, LM_RX, LM_HF, LM_CABLE, LM_TOOLS, LM_CAL, LM_SET,
-  LM_THEME, LM_REFZ, LM_QREF, LM_GEN, LM_ROT, LM_JOG, LM_PWR, LM_ITU, LM_LINK, LM_TOUCH, LM_DFU, LM_ABOUT,
+  LM_THEME, LM_REFZ, LM_QREF, LM_GEN, LM_ROT, LM_JOG, LM_PWR, LM_ITU, LM_TOUCH, LM_DFU, LM_ABOUT,
   LM_COUNT
 };
 #define LM_COAX LM_TOOLS
 #define LM_MAIN_N  LM_THEME                // 10 entries on the main menu
-#define LM_SET_N   (LM_COUNT - LM_THEME)   // 12 entries under Settings
+#define LM_SET_N   (LM_COUNT - LM_THEME)   // 11 entries under Settings (USB always active)
 static const char *const l_menu[LM_COUNT] = {
   "Antenna Check", "Tune Mode", "SWR Chart", "Smith Chart", "R + jX Chart", "Band Scan", "Cable Check", "RF Lab", "Calibrate", "Settings",
-  "Theme", "Port Z", "Quick Ref", "Generator", "Screen", "Jog", "Power on", "ITU region", "PC link", "Touch cal", "Firmware", "About"
+  "Theme", "Port Z", "Quick Ref", "Generator", "Screen", "Jog", "Power on", "ITU region", "Touch cal", "Firmware", "About"
 };
 enum { LT_LOGMAG, LT_S21, LT_CUSTOM, LT_MATCH, LT_SIGGEN, LT_LCR, LT_TDR, LT_XTAL, LT_COAX, LT_COUNT };
 static const char *const l_tools_menu[LT_COUNT] = {
@@ -294,7 +294,7 @@ static int16_t l_s21_ref[SWEEP_POINTS_MAX];
 static freq_t  l_s21_f0, l_s21_f1;
 static uint8_t l_s21_ok;
 #define L_TDR_N 81
-static uint8_t l_tdr[L_TDR_N];
+#define l_tdr (dt_work_buf.tdr)
 static float   l_tdr_dmax, l_tdr_pk_m, l_tdr_pk_mag;
 #endif
 
@@ -511,6 +511,13 @@ L_NOINLINE static void l_app_icon(int id, int cx, int cy, pixel_t fg, pixel_t ac
 #endif
 
 static const dt_glyph_t *l_glyph(const dt_font_t *f, uint8_t ch) {
+#ifdef DT_LITE_SMITH
+  if (f == &dt_font_huge) {
+    if (ch == ' ') ch = 0x2C;
+    else if (ch == 'H' || ch == 'I') ch -= ('H' - 0x3A);
+    else if (ch < '-' || ch > '9') return NULL;
+  }
+#endif
   if (ch < f->first || ch > f->last) return NULL;
   return &f->g[ch - f->first];
 }
@@ -618,7 +625,11 @@ L_NOINLINE static void l_ns_logo(int x, int y, int sz) {
   lcd_bulk(x, y, sz, sz);
 }
 #endif
+#ifdef DT_LITE_SMITH
+#define L_RLE_KEEP 6                          // huge font draws <= 6 chars ("-12.34")
+#else
 #define L_RLE_KEEP 16                         // run-length decoders kept between strips
+#endif
 // Text at x (align: 0 left, 1 centre, 2 right), y = top of the letters
 #ifdef DT_LITE_SMITH
 __attribute__((noinline, used)) int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t bg, const char *s) {
@@ -670,7 +681,11 @@ DT_HOT static int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t 
       if (gr1 > g->h) gr1 = g->h;
       if (g->w && gr0 < gr1) {
         const uint8_t *d = f->bits + g->off;
+#ifdef DT_LITE_SMITH
+        int ox = gx, oy = g->yo - bx.top - r0, gw = g->w;
+#else
         int ox = gx + g->xo, oy = g->yo - bx.top - r0, gw = g->w;
+#endif
 #ifndef DT_LITE_SMITH
         if (!f->rle) {
           // 2 pixels a byte: start straight at the first row in the strip
@@ -709,7 +724,11 @@ DT_HOT static int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t 
           pixel_t *line = buf + (oy + row) * w + ox;
           while (pos < end) {
             uint8_t v = d[i];
+#ifdef DT_LITE_SMITH
+            int a = (v >> 6) * 5, n = (v & 63) + 1;
+#else
             int a = v >> 4, n = (v & 15) + 1;
+#endif
             if (pos + n > end) { si = i; sp = pos; }   // runs on into the next strip: start there again
             i++; pos += n;
             L_COUNT(n);
@@ -1198,6 +1217,10 @@ static void l_tune_leave(void) {
 static const char l_kp_keys[12] = {'1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<'};
 
 static void l_kp_open(uint8_t target) {
+#ifdef DT_LITE_SMITH
+  // Safety: never leave CW RF transmitting while typing on the keypad
+  if (target == LKP_SIGGEN && L.sg_on) { L.sg_on = 0; si5351_rf_output(false); }
+#endif
   L.kp[0] = 0; L.kp_err = NULL; L.kp_target = target;
   l_go(LV_KEYPAD, 0);
 }
@@ -1265,7 +1288,6 @@ static void l_kp_enter(uint32_t unit) {
     L.sg_f = f;
     while (L.tune_step > 0 && l_tune_steps[L.tune_step] > f / 10) L.tune_step--;
     l_go(LV_SIGGEN, 0);
-    if (L.sg_on) { sweep_mode &= ~SWEEP_ENABLE; si5351_enable_output(); si5351_set_frequency(L.sg_f, L.sg_pwr); }
     return;
   }
 #endif
@@ -1553,14 +1575,14 @@ L_NOINLINE static void l_match_open(uint8_t from, freq_t f, float r, float x) {
   L.match_x = x;
   l_go(LV_MATCH, 0);
 }
-// CW RF Signal Generator on PORT 1 (Si5351 output, safe TX OFF default on entry)
+// CW RF Signal Generator on PORT 1 (Si5351 RF output; keeps CLK2 codec MCLK alive!)
 L_NOINLINE static void l_siggen_apply(void) {
   sweep_mode &= ~SWEEP_ENABLE;
   if (L.sg_on) {
-    si5351_enable_output();
+    si5351_rf_output(true);
     si5351_set_frequency(L.sg_f, L.sg_pwr);
   } else {
-    si5351_disable_output();
+    si5351_rf_output(false);
   }
 }
 static void l_siggen_open(void) {
@@ -1572,7 +1594,7 @@ static void l_siggen_open(void) {
 }
 static void l_siggen_leave(void) {
   L.sg_on = 0;
-  si5351_enable_output();
+  si5351_rf_output(true);
   set_power(SI5351_CLK_DRIVE_STRENGTH_AUTO);
   sweep_mode |= SWEEP_ENABLE;
   if (dt_band >= 0) dt_select_band(dt_band);
@@ -1596,6 +1618,7 @@ L_NOINLINE static void l_tdr_measure(void) {
   vna_sincosf(1.0f / (float)(n - 1), &hw_s, &hw_c);
   float pk_m = 0.0f, pk_mag = 0.0f;
   int pk_k = 3;
+  dt_work_owner = DT_WORK_TDR;
   for (int k = 0; k < L_TDR_N; k++) {
     float ds, dc;
     vna_sincosf((float)k / ((float)(L_TDR_N - 1) * (float)div), &ds, &dc);
@@ -1798,7 +1821,9 @@ static const char *l_menu_value(int i) {
   if (i == LM_JOG) return (L_CFG_FLAGS & L_FLAG_JOG_REV) ? "reversed" : "normal";
   if (i == LM_PWR) return (L_CFG_BAND & L_BAND_PWR_MENU) ? "menu" : "last band";
   if (i == LM_ITU) return dt_itu_name(dt_itu);
+#ifndef DT_LITE_SMITH
   if (i == LM_LINK) return VNA_MODE(VNA_MODE_CONNECTION) ? "serial port" : "USB";
+#endif
   if (i == LM_TOUCH) return "landscape";
   if (i == LM_DFU) return L.dfu_armed ? "press again" : "DFU mode";
   return NULL;
@@ -1814,7 +1839,7 @@ static const char *l_tools_value(int i) {
   return sub[i];
 }
 // Grouped Band Picker (4 minimal Flipper tabs + unboxed rows + solid focus pill + dotted scrollbar)
-static void l_bands_screen(void) {
+L_NOINLINE static void l_bands_screen(void) {
   int g = L.band_grp & 3;
   int first = l_band_grps[g].first, n = l_band_grps[g].count;
   if (L.sel >= n) L.sel = 0;
@@ -2480,7 +2505,7 @@ static void l_sm_xy(int i, int *x, int *y) {
 }
 // The trace now on screen (offsets from the chart's corner). A new sweep wipes only the
 // segments that moved, repairs the grid just there and redraws.
-static uint8_t l_sm_old[SWEEP_POINTS_MAX][2];
+#define l_sm_old (dt_work_buf.sm_old)
 static uint8_t l_sm_oldn, l_sm_oldm;
 static freq_t l_sm_f0, l_sm_f1;
 #define L_SM_X0 (L_SM_CX - L_SM_R)
@@ -2490,7 +2515,7 @@ static void l_sm_seg(const uint8_t *p, const uint8_t *q, pixel_t c) {       // t
   int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, st = ax > ay ? ax : ay;
   for (int k = 0; k <= st; k++) l_fill(x0 + (st ? dx * k / st : 0), y0 + (st ? dy * k / st : 0), 2, 2, c);
 }
-static void l_smith_screen(void) {
+L_NOINLINE static void l_smith_screen(void) {
   char b[24];
   int n = sweep_points;
   bool redraw = !l_live;
@@ -2498,7 +2523,9 @@ static void l_smith_screen(void) {
   if (L.marker < 0) L.marker = 0;
   if (L.marker >= n) L.marker = n - 1;
   if (!L.have || n < 2) n = 0;
-  if (l_sm_f0 != frequency0 || l_sm_f1 != frequency1) { l_sm_oldn = 0; l_sm_f0 = frequency0; l_sm_f1 = frequency1; }
+  if (dt_work_owner != DT_WORK_SMITH || l_sm_f0 != frequency0 || l_sm_f1 != frequency1) {
+    l_sm_oldn = 0; l_sm_f0 = frequency0; l_sm_f1 = frequency1; dt_work_owner = DT_WORK_SMITH;
+  }
   if (!l_live) {                                    // a full redraw: everything, and nothing to wipe
     l_clr();
     l_sm_box[0] = 0; l_sm_box[1] = 0; l_sm_box[2] = L_W; l_sm_box[3] = L_H;
@@ -2605,7 +2632,7 @@ static int l_rx_y(int gy, int gh, float v, float s) {
   if (y > gy + gh - 2) y = gy + gh - 2;
   return y;
 }
-static void l_rx_screen(void) {
+L_NOINLINE static void l_rx_screen(void) {
   char b[24];
   l_title("R + jX CHART", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
   if (!l_live) l_clr();
@@ -3037,8 +3064,11 @@ L_NOINLINE static void l_siggen_screen(void) {
   l_row(140, "STEP", st_lbl[L.tune_step % L_TUNE_STEPS], T->accent_text);
   plot_printf(b, sizeof b, "%u mA (TAP)", (unsigned)(2 + (L.sg_pwr & 3) * 2));
   l_row(156, "DRIVE", b, T->accent_text);
-  const char *harm = L.sg_f <= 300000000U ? "1x (fundamental)" : L.sg_f <= 900000000U ? "3x harmonic" : "5x harmonic";
-  l_rowt(172, "MODE", harm);
+  uint32_t thr = config._harmonic_freq_threshold ? config._harmonic_freq_threshold : 300000100U;
+  uint32_t mul = L.sg_f <= thr ? 1 : L.sg_f <= thr * 3 ? 3 : L.sg_f <= thr * 5 ? 5 : L.sg_f <= thr * 7 ? 7 : 9;
+  if (mul == 1) strcpy(b, "1x (fundamental)");
+  else plot_printf(b, sizeof b, "%ux harmonic", (unsigned)mul);
+  l_rowt(172, "MODE", b);
   l_rowt(188, "PORT", "PORT 1 (S11)");
   l_lines(10, 214, T->muted, 14, "Square wave CW (~0 dBm).\nJog adjusts freq, push toggles TX.\nNever connect an active TX!");
   l_keys_m("STEP", "PWR", L.sg_on ? "TX OFF" : "TX ON");
@@ -3138,7 +3168,8 @@ L_NOINLINE static void l_lcr_screen(void) {
   int gx = 10, gy = 182, gw = L_W - 20, gh = 76, mid = gy + gh / 2;
   if (L.have && n > 1) {
     float mx = 25.0f;
-    uint8_t ys[SWEEP_POINTS_MAX];
+    uint8_t *ys = dt_work_buf.scratch;
+    dt_work_owner = DT_WORK_LCR;
     for (int i = 0; i < n; i++) {
       float gr, gi, r, x; dt_point(i, &gr, &gi, &r, &x);
       if (!vna_isinff(x)) { float ax = x < 0 ? -x : x; if (ax > mx && ax < 5000.0f) mx = ax; }
@@ -3175,6 +3206,7 @@ L_NOINLINE static void l_tdr_screen(void) {
   if (mk < 0) mk = 0;
   if (mk >= L_TDR_N) mk = L_TDR_N - 1;
   L.marker = (int16_t)mk;
+  if (L.tdr_ok && dt_work_owner != DT_WORK_TDR) L.tdr_ok = 0;
   if (!L.tdr_ok) {
     l_tf4(L_XY(12, L_BAR_H + 7),  L_TF(0, 2, L_W - 24, 1), T->muted, "Press MEASURE");
     l_tf4(L_XY(12, L_BAR_H + 29), L_TF(0, 1, L_W - 24, 1), T->muted, "Connect coax to PORT 1");
@@ -3865,7 +3897,9 @@ static void l_select(void) {
           l_save_dirty();
           break;
         }
+#ifndef DT_LITE_SMITH
         case LM_LINK:  apply_VNA_mode(VNA_MODE_CONNECTION, VNA_MODE_TOGGLE); l_save_dirty(); break;   // also moves the shell over
+#endif
         case LM_TOUCH:
           // Started by a tap, the finger is still on the row: let it lift first, or the
           // stock routine takes that same tap as its first point and shows only the
@@ -3976,7 +4010,7 @@ static void l_move(int dir) {
       freq_t st = l_tune_steps[L.tune_step], f = L.sg_f;
       if (dir > 0 && f + st <= FREQUENCY_MAX) f += st;
       if (dir < 0 && f >= 10000 + st) f -= st;
-      if (f != L.sg_f) { L.sg_f = f; if (L.sg_on) l_siggen_apply(); L.dirty = true; }
+      if (f != L.sg_f) { L.sg_f = f; if (L.sg_on) si5351_set_frequency(L.sg_f, L.sg_pwr); L.dirty = true; }
       break;
     }
 #endif
@@ -4401,7 +4435,13 @@ static void dt_ui_input(void) {
 //------------------------------------------------------------------------------
 bool dt_ui_draw(uint16_t redraw) {
   if (!L.active) return false;
-  if (redraw & REDRAW_PLOT) {
+  if ((redraw & REDRAW_PLOT) && !dt_sweep_fresh) {
+    // What is swept changed (update_frequencies() asks for REDRAW_PLOT too) and no sweep of
+    // it has completed: measured[] still holds the old one, so wait for the fresh sweep
+    L.have = false;
+    L.dirty = true;
+  } else if (redraw & REDRAW_PLOT) {
+    dt_sweep_fresh = false;
     if (L.view == LV_TUNE) {
       dt_tune_read(&L.tune_swr, &L.tune_r, &L.tune_x);
       if (L.tune_swr < 50.0f && (!L.tune_best || L.tune_swr < L.tune_best)) L.tune_best = L.tune_swr;

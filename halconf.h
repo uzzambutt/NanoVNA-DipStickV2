@@ -132,7 +132,11 @@
  * @brief   Enables the SERIAL subsystem.
  */
 #if !defined(HAL_USE_SERIAL) || defined(__DOXYGEN__)
+#ifdef DT_LITE_SMITH
+#define HAL_USE_SERIAL              FALSE
+#else
 #define HAL_USE_SERIAL              TRUE
+#endif
 #endif
 
 /**

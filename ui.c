@@ -758,6 +758,9 @@ static void ui_show_version(void) {
 
 #ifdef __DFU_SOFTWARE_MODE__
 void ui_enter_dfu(void) {
+#ifdef DT_LITE_SMITH
+  si5351_rf_output(false);
+#endif
   touch_stop_watchdog();
   int x = 5, y = 20;
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);

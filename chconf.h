@@ -121,7 +121,11 @@
  * @note    This is not related to the compiler optimization options.
  * @note    The default is @p TRUE.
  */
+#ifdef DT_LITE_SMITH
+#define CH_CFG_OPTIMIZE_SPEED               FALSE
+#else
 #define CH_CFG_OPTIMIZE_SPEED               TRUE
+#endif
 
 /** @} */
 

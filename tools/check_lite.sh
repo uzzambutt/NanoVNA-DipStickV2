@@ -56,6 +56,11 @@ while read -r line; do
   if [ "$want" = "+" ] && [ $have = 0 ]; then echo "FAIL missing: $name"; fails=$((fails + 1)); fi
   if [ "$want" = "-" ] && [ $have = 1 ]; then echo "FAIL should be gone: $name"; fails=$((fails + 1)); fi
 done < tools/lite_symbols.txt
+# spi_buffer is also used as float[] (time domain FFT) and holds FatFs's work area: on Cortex-M0
+# a 32-bit store to it faults unless it is 4-byte aligned (#218)
+spi=$($NM "$ELF" | awk '$3 == "spi_buffer" {print $1}')
+if [ -n "$spi" ] && (( 0x$spi % 4 )); then echo "FAIL spi_buffer at 0x$spi is not word aligned"; fails=$((fails + 1)); fi
+if (( ram_used > $(hex "$ram_len") )); then echo "FAIL RAM overflow: $ram_used > $(hex "$ram_len")"; fails=$((fails + 1)); fi
 echo "Symbol contract: $fails problem(s)"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

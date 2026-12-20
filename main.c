@@ -293,6 +293,11 @@ static THD_FUNCTION(Thread1, arg)
     } else {
       __WFI();
     }
+#ifdef __DT_UI__
+    // Set before the shell and ui_process() run: if either changes what is swept,
+    // update_frequencies() clears it again and the DT screens wait for the next sweep
+    if (completed) dt_sweep_fresh = true;
+#endif
     // Run Shell command in sweep thread
     while (shell_function) {
       shell_function(shell_nargs - 1, &shell_args[1]);
@@ -644,7 +649,7 @@ VNA_SHELL_FUNCTION(cmd_config) {
 }
 #endif
 
-#ifdef __VNA_MEASURE_MODULE__
+#if defined(__VNA_MEASURE_MODULE__) && !defined(DT_LITE_SMITH)
   VNA_SHELL_FUNCTION(cmd_measure) {
     static const char cmd_measure_list[] =
     "none"
@@ -1233,7 +1238,9 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   lcd_set_background(LCD_SWEEP_LINE_COLOR);
   // Wait some time for stable power
   int st_delay = DELAY_SWEEP_START;
+#ifndef __DT_ONLY__
   int bar_start = 0;
+#endif
   int interpolation_idx;
 
   for (; p_sweep < sweep_points; p_sweep++) {
@@ -1293,6 +1300,7 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     }
     if (operation_requested && break_on_operation) break;
     st_delay = 0;
+#ifndef __DT_ONLY__
     // Display SPI made noise on measurement (can see in CW mode), use reduced update
     if (config._bandwidth >= BANDWIDTH_100){
       int current_bar =  (p_sweep * WIDTH)/(sweep_points-1);
@@ -1301,11 +1309,14 @@ static bool sweep(bool break_on_operation, uint16_t mask)
         bar_start = current_bar;
       }
     }
+#endif
   }
+#ifndef __DT_ONLY__
   if (bar_start){
     lcd_set_background(LCD_GRID_COLOR);
     lcd_fill(OFFSETX+CELLOFFSETX, OFFSETY, bar_start, 1);
   }
+#endif
 
 //  STOP_PROFILE;
   // blink LED while scanning
@@ -1597,9 +1608,18 @@ update_marker_index(freq_t fstart, freq_t fstop, uint16_t points)
   }
 }
 
+#ifdef __DT_UI__
+// True from a completed sweep until what is swept changes. update_frequencies() also asks for
+// REDRAW_PLOT, so the DT screens use this to tell a new sweep from a frequency change.
+bool dt_sweep_fresh;
+#endif
+
 static void
 update_frequencies(void)
 {
+#ifdef __DT_UI__
+  dt_sweep_fresh = false;
+#endif
   freq_t start = get_sweep_frequency(ST_START);
   freq_t stop  = get_sweep_frequency(ST_STOP);
   // Settings restored from backup registers or flash may come from a build with more points
@@ -2172,7 +2192,7 @@ VNA_SHELL_FUNCTION(cmd_save)
     request_to_redraw(REDRAW_CAL_STATUS);
     return;
   }
-  shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, SAVEAREA_MAX-1, "save");
+  shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, "save", SAVEAREA_MAX-1);
 }
 
 VNA_SHELL_FUNCTION(cmd_recall)
@@ -2183,7 +2203,7 @@ VNA_SHELL_FUNCTION(cmd_recall)
       shell_printf("Err, default load" VNA_SHELL_NEWLINE_STR);
     return;
   }
-  shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, SAVEAREA_MAX-1, "recall");
+  shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, "recall", SAVEAREA_MAX-1);
 }
 
 static const char * const trc_channel_name[] = {
@@ -3102,7 +3122,7 @@ static const VNAShellCommand commands[] =
     {"s21offset"   , cmd_s21offset   , CMD_RUN_IN_LOAD},
 #endif
     {"capture"     , cmd_capture     , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_USE_BUS},
-#ifdef __VNA_MEASURE_MODULE__
+#if defined(__VNA_MEASURE_MODULE__) && !defined(DT_LITE_SMITH)
     {"measure"     , cmd_measure     , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #endif
 #ifdef __REMOTE_DESKTOP__
@@ -3541,6 +3561,8 @@ int main(void)
  */
 #ifdef __USE_SD_CARD__
   disk_initialize(0);
+#elif defined(DT_LITE_SMITH)
+  sd_card_to_spi_mode();
 #endif
 
 /*

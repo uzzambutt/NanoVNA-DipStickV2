@@ -63,8 +63,9 @@
  #undef __USE_DISPLAY_DMA_RX__
 #endif
 
-// LCD display buffer
-pixel_t spi_buffer[SPI_BUFFER_SIZE];
+// LCD display buffer. Also the work area for the time domain FFT (as float) and for FatFs
+// (FATFS and FIL hold 32-bit fields): word aligned, or Cortex-M0 faults on the first 32-bit store (#218).
+_Alignas(4) pixel_t spi_buffer[SPI_BUFFER_SIZE];
 // Default foreground & background colors
 pixel_t foreground_color = 0;
 pixel_t background_color = 0;
@@ -1693,5 +1694,27 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
   testLog();
 #endif
   return res;
+}
+#elif defined(DT_LITE_SMITH)
+// Switch any SD card in the slot into SPI mode at boot so it never corrupts shared LCD SPI (#180).
+void sd_card_to_spi_mode(void) {
+  static const uint8_t cmd0[6] = {0x40, 0, 0, 0, 0, 0x95};  // CMD0(0) + CRC
+  spi_DropRx();
+  LCD_CS_HIGH;
+  palSetPad(GPIOB, GPIOB_SD_CS);
+  SPI_BR_SET(LCD_SPI, SPI_BR_DIV256);       // 100-400 kHz init clock
+  for (int n = 0; n < 10; n++)              // 80 clocks with card unselected
+    spi_RxByte();
+  while (SPI_IS_BUSY(LCD_SPI));
+  palClearPad(GPIOB, GPIOB_SD_CS);
+  spi_TxBuffer(cmd0, 6);
+  spi_DropRx();
+  for (int n = 0; n < 10 && (spi_RxByte() & 0x80); n++)
+    ;
+  while (SPI_IS_BUSY(LCD_SPI));
+  palSetPad(GPIOB, GPIOB_SD_CS);
+  spi_RxByte();
+  while (SPI_IS_BUSY(LCD_SPI));
+  SPI_BR_SET(LCD_SPI, LCD_SPI_SPEED);
 }
 #endif //__USE_SD_CARD__

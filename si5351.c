@@ -40,6 +40,7 @@ static uint8_t  clk_cache[3] = {0, 0, 0};
 static void si5351_reset_cache(void){
   current_band = 0;
   current_freq = 0;
+  clk_cache[0] = clk_cache[1] = clk_cache[2] = 0xFF;
 }
 
 #ifdef ENABLE_SI5351_TIMINGS
@@ -179,6 +180,28 @@ void si5351_enable_output(void) {
 //si5351_reset_pll(SI5351_PLL_RESET_A | SI5351_PLL_RESET_B);
   si5351_reset_cache();
 }
+
+#ifdef DT_LITE_SMITH
+// Mute or unmute RF outputs (CLK0/CLK1) while keeping CLK2 (8 MHz audio codec MCLK) alive.
+// Disabling CLK2 via si5351_disable_output() leaves the TLV320AIC3204 codec unclocked and
+// hangs the next VNA sweep in DSP_WAIT.
+void si5351_rf_output(bool enable) {
+  if (!enable) {
+    static const uint8_t rf_off[] = {
+      SI5351_REG_16_CLK0_CONTROL,
+      SI5351_CLK_POWERDOWN,  // CLK 0
+      SI5351_CLK_POWERDOWN   // CLK 1
+    };
+    si5351_write(SI5351_REG_3_OUTPUT_ENABLE_CONTROL, SI5351_CLK0_EN | SI5351_CLK1_EN);
+    si5351_bulk_write(rf_off, sizeof(rf_off));
+    clk_cache[0] = clk_cache[1] = 0xFF;
+    current_freq = 0;
+  } else {
+    si5351_write(SI5351_REG_3_OUTPUT_ENABLE_CONTROL, ~(SI5351_CLK0_EN|SI5351_CLK1_EN|SI5351_CLK2_EN));
+    if (clk_cache[0] == 0xFF || clk_cache[1] == 0xFF) current_band = 0;
+  }
+}
+#endif
 
 void si5351_set_tcxo(uint32_t xtal) {
   if (xtal < XTALFREQ - 2000000 ||
@@ -437,6 +460,7 @@ void si5351_set_band_mode(uint16_t t) {
     band_strategy_33H_SI5351, band_strategy_36H_MS5351, band_strategy_SWC5351
 #endif
   };
+  if (t >= 3) t = 0;
   band_s = bs[t];
 }
 
@@ -445,7 +469,7 @@ si5351_get_harmonic_lvl(uint32_t freq){
   uint16_t i;
   for (i = 0; ; i++){
     uint32_t f = band_s[i].freq; if (f < 20) f*=config._harmonic_freq_threshold;
-    if (freq <= f)
+    if (freq <= f || band_s[i].mul >= 11)
       return i;
   }
   return i;
@@ -500,6 +524,14 @@ si5351_set_frequency(uint32_t freq, uint8_t drive_strength)
 
   if (freq == current_freq)
     return DELAY_CHANNEL_CHANGE;
+
+#ifdef DT_LITE_SMITH
+  // If RF outputs were muted (e.g. Signal Gen TX OFF) and a sweep or TX ON starts, re-enable outputs.
+  if (clk_cache[0] == 0xFF || clk_cache[1] == 0xFF) {
+    si5351_write(SI5351_REG_3_OUTPUT_ENABLE_CONTROL, ~(SI5351_CLK0_EN|SI5351_CLK1_EN|SI5351_CLK2_EN));
+    current_band = 0;
+  }
+#endif
 
   if (current_band != band) {
 //   si5351_write(SI5351_REG_3_OUTPUT_ENABLE_CONTROL, SI5351_CLK0_EN|SI5351_CLK1_EN|SI5351_CLK2_EN);

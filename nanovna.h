@@ -123,8 +123,10 @@
 #undef __USE_SMOOTH__
 #undef __USE_GRID_VALUES__
 #undef __CAPTURE_RLE8__
+#undef __USE_SERIAL_CONSOLE__
+#undef __USB_UID__
 #undef DT_LITE_VERSION
-#define DT_LITE_VERSION "v2.1 - NanoVNA-H"
+#define DT_LITE_VERSION "v2.2 - NanoVNA-H"
 #endif
 // Add Z normalization feature
 //#define __VNA_Z_RENORMALIZATION__
@@ -189,7 +191,9 @@
 // Frequency offset, depend from AUDIO_ADC_FREQ settings (need aligned table)
 // Use real time build table (undef for use constant, see comments)
 // Constant tables build only for AUDIO_SAMPLES_COUNT = 48
+#ifndef DT_LITE_SMITH
 #define USE_VARIABLE_OFFSET
+#endif
 
 // Maximum sweep point count (limit by flash and RAM size)
 // DipStick: 201 is plenty for antenna work (a RigExpert draws 100) and halves
@@ -212,7 +216,9 @@
 // Frequency offset, depend from AUDIO_ADC_FREQ settings (need aligned table)
 // Use real time build table (undef for use constant, see comments)
 // Constant tables build only for AUDIO_SAMPLES_COUNT = 48
+#ifndef DT_LITE_SMITH
 #define USE_VARIABLE_OFFSET
+#endif
 
 // Maximum sweep point count (limit by flash and RAM size)
 #define SWEEP_POINTS_MAX         101
@@ -1135,10 +1141,23 @@ float dt_swr_at_freq(freq_t f);
 #define __DT_UI__
 bool dt_ui_active(void);
 bool dt_ui_draw(uint16_t redraw);   // called from draw_all(), true if it drew the screen
+extern bool dt_sweep_fresh;         // main.c: a completed sweep of the current frequencies
 void dt_ui_start(void);             // called once at boot
 void dt_ui_enter(void);             // switch from the classic screens to the DT screens
 void *plot_scratch_memory(uint32_t *size);
 void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points);
+#ifdef DT_LITE_SMITH
+// Shared transient RAM overlay across mutually exclusive views (Coax Test / Smith / TDR / LCR)
+enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR };
+typedef union {
+  int16_t coax_open[101][2];
+  uint8_t sm_old[SWEEP_POINTS_MAX][2];
+  uint8_t tdr[81];
+  uint8_t scratch[SWEEP_POINTS_MAX];
+} dt_work_buf_t;
+extern dt_work_buf_t dt_work_buf;
+extern uint8_t dt_work_owner;
+#endif
 #endif
 
 #endif
@@ -1464,6 +1483,9 @@ typedef struct {
 #define _BMP32(d)  (((d)>>24)&0xFF), (((d)>>16)&0xFF), (((d)>>8)&0xFF), ((d)&0xFF)
 
 void lcd_init(void);
+#ifdef DT_LITE_SMITH
+void sd_card_to_spi_mode(void);
+#endif
 void lcd_bulk(int x, int y, int w, int h);
 void lcd_fill(int x, int y, int w, int h);
 
@@ -1571,7 +1593,11 @@ extern uint16_t lastsaveid;
 
 #define VNA_MODE(idx)        (config._vna_mode&(1<<idx))
 #define lever_mode           config._lever_mode
+#ifdef USE_VARIABLE_OFFSET
 #define IF_OFFSET            config._IF_freq
+#else
+#define IF_OFFSET            FREQUENCY_OFFSET
+#endif
 #ifdef __DIGIT_SEPARATOR__
 #define DIGIT_SEPARATOR      (VNA_MODE(VNA_MODE_SEPARATOR) ? ',' : '.')
 #else

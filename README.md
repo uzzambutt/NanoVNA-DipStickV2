@@ -1,4 +1,4 @@
-# NanoVNA-NS v2.1 (NanoVNA-H 2.8")
+# NanoVNA-NS v2.2 (NanoVNA-H 2.8")
 
 An independent **2.8" NanoVNA-H (`STM32F072`)** firmware by **[NorthernStudios (@uzzambutt)](https://github.com/uzzambutt)**, forked from [NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) by HamRadioDude, built on [NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) by DiSlord and the original [NanoVNA](https://github.com/ttrftech/NanoVNA) by edy555.
 
@@ -7,7 +7,7 @@ Turn your 2.8" NanoVNA-H into a handheld portrait RF lab—hold it with the port
 > **Hardware target:** **2.8" NanoVNA-H (`STM32F072`, 128 KB flash)** only. Never flash this `.bin` onto a NanoVNA-H4, F V2, or V2_2.
 > **Bug reports & feature requests:** please open an issue on **[uzzambutt/NanoVNA-DipStickV2/issues](https://github.com/uzzambutt/NanoVNA-DipStickV2/issues)** (not on upstream `HamRadioDude/NanoVNA-DipStick`).
 
-| Main Menu (`PAPER`) | Flipper Orange Theme | Smith Chart (`|Γ| / RL`) | About (`NanoVNA-NS v2.1`) |
+| Main Menu (`PAPER`) | Flipper Orange Theme | Smith Chart (`|Γ| / RL`) | About (`NanoVNA-NS v2.2`) |
 |---|---|---|---|
 | ![Main Menu](doc/dt-lite/menu.png) | ![Flipper Theme](doc/dt-lite/menu-flipper.png) | ![Smith Chart](doc/dt-lite/smith-chart.png) | ![About](doc/dt-lite/about.png) |
 
@@ -107,13 +107,13 @@ Turn your 2.8" NanoVNA-H into a handheld portrait RF lab—hold it with the port
 |---|---|---|---|
 | ![Cable Check](doc/dt-lite/cable-check.png) | ![Cable Check Short](doc/dt-lite/cable-short.png) | ![Coax Loss Table](doc/dt-lite/cable-loss-table.png) | ![Coax Test](doc/dt-lite/coax-test.png) |
 
-### 9. Calibration Wizard, Quick Ref (+ Cut Lengths) & About (`NanoVNA-NS v2.1`)
+### 9. Calibration Wizard, Quick Ref (+ Cut Lengths) & About (`NanoVNA-NS v2.2`)
 
 | Calibrate Ranges | PORT 1 OPEN Step | Wrong-Part Warning | Calibrated & Saved |
 |---|---|---|---|
 | ![Calibrate Ranges](doc/dt-lite/calibrate-setup.png) | ![Calibrate Open](doc/dt-lite/calibrate.png) | ![Wrong Part Warning](doc/dt-lite/calibrate-wrong-part.png) | ![Calibrated](doc/dt-lite/calibrate-done.png) |
 
-| Quick Ref + Dipole/¼λ Cut Lengths | About (`NanoVNA-NS v2.1` + QR Codes) |
+| Quick Ref + Dipole/¼λ Cut Lengths | About (`NanoVNA-NS v2.2` + QR Codes) |
 |---|---|
 | ![Quick Ref](doc/dt-lite/quick-ref.png) | ![About](doc/dt-lite/about.png) |
 
@@ -181,9 +181,9 @@ bash tools/check_lite.sh build/H.elf
 ### Memory Footprint (`TARGET=F072 SMITH=1`)
 | Region | Used | Capacity | Free |
 |---|---|---|---|
-| **Flash** (below calibration storage at `0x08018000`) | `97,422` B | `98,304` B (96 KB) | **`882` B** |
-| **RAM** | `15,416` B | `16,384` B (16 KB) | **`968` B** |
-| **USB Symbol Contract** (`tools/check_lite.sh`) | — | — | **`0 problem(s)`** |
+| **Flash** (below calibration storage at `0x08018000`) | `94,134` B | `98,304` B (96 KB) | **`4,170` B** |
+| **RAM** (with bumped `.pstack` 640 B & `.mstack` 384 B) | `14,960` B | `16,384` B (16 KB) | **`1,424` B** |
+| **USB Symbol Contract & Alignment** (`tools/check_lite.sh`) | — | — | **`0 problem(s)`** |
 
 ### GitHub Actions Automated Builds & Releases
 [`.github/workflows/release-h.yml`](.github/workflows/release-h.yml) automatically builds `NanoVNA-NS.bin`, checks `tools/check_lite.sh`, runs both PC simulators under AddressSanitizer/UBSan, uploads the firmware artifact on every push, and publishes a full **GitHub Release** (`.bin` + `.sha256`) whenever you push a version tag (e.g. `git tag v2.0.0 && git push origin v2.0.0`).

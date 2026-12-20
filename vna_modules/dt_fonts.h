@@ -4,7 +4,11 @@
 #pragma once
 #include <stdint.h>
 
+#ifdef DT_LITE_SMITH
+typedef struct { uint16_t off; uint8_t w, h; int8_t yo; uint8_t adv; } dt_glyph_t;
+#else
 typedef struct { uint16_t off; uint8_t w, h; int8_t xo, yo; uint8_t adv; } dt_glyph_t;
+#endif
 typedef struct { const dt_glyph_t *g; const uint8_t *bits; uint8_t first, last, height, ascent, rle; } dt_font_t;
 
 extern const dt_font_t dt_font_huge;   // 700 70px, line 88

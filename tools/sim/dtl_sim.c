@@ -34,9 +34,12 @@ typedef uint32_t systime_t;
 #define SWEEP_ENABLE 0x01
 static uint8_t sweep_mode = SWEEP_ENABLE;
 #define SI5351_CLK_DRIVE_STRENGTH_AUTO 0xFF
-static int sim_sg_on; static freq_t sim_sg_freq; static uint8_t sim_sg_pwr;
-static void si5351_disable_output(void) { sim_sg_on = 0; }
-static void si5351_enable_output(void) { sim_sg_on = 1; }
+static int sim_sg_on, sim_clk2_alive = 1; static freq_t sim_sg_freq; static uint8_t sim_sg_pwr;
+static void si5351_disable_output(void) { sim_sg_on = 0; sim_clk2_alive = 0; }
+static void si5351_enable_output(void) { sim_sg_on = 1; sim_clk2_alive = 1; }
+#ifdef DT_LITE_SMITH
+static void si5351_rf_output(bool en) { sim_sg_on = en ? 1 : 0; }
+#endif
 static int si5351_set_frequency(uint32_t f, uint8_t p) { sim_sg_freq = f; sim_sg_pwr = p; return 0; }
 static void set_power(uint8_t p) { sim_sg_pwr = p; }
 #define MS2ST(ms) ((systime_t)(ms))
@@ -119,7 +122,7 @@ static struct { uint8_t _reserved; float _cal_data[5][SWEEP_POINTS_MAX][2]; } cu
 static int import_calls;
 static int dt_import_old_cal(void) { import_calls++; return 0; }
 
-static struct { uint8_t _reserved[4]; uint8_t _brightness; uint8_t _band_mode; } config = {{0}, 70, 0};
+static struct { uint8_t _reserved[4]; uint8_t _brightness; uint8_t _band_mode; uint32_t _harmonic_freq_threshold; } config = {{0}, 70, 0, 300000100U};
 static int band_mode_set = -1;
 static void si5351_set_band_mode(uint16_t t) { band_mode_set = t; }
 static properties_t slots[SAVEAREA_MAX]; static bool slot_used[SAVEAREA_MAX];
@@ -162,14 +165,26 @@ static void set_trace_enable(int t, bool e) { trace[t].enabled = e; }
 static void plot_set_measure_mode(int m) { measure_mode = m; }
 static void request_to_redraw(int f) { (void)f; }
 static const properties_t *get_properties(int id) { return slot_used[id] ? &slots[id] : NULL; }
-static void set_sweep_points(int n) { sweep_points = n; }
+#ifdef DT_LITE_SMITH
+enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR };
+typedef union {
+  int16_t coax_open[101][2];
+  uint8_t sm_old[SWEEP_POINTS_MAX][2];
+  uint8_t tdr[81];
+  uint8_t scratch[SWEEP_POINTS_MAX];
+} dt_work_buf_t;
+#endif
+static bool dt_sweep_fresh;
+static void set_sweep_points(int n) { if (n != sweep_points) dt_sweep_fresh = false; sweep_points = n; }
 static void set_sweep_frequency(int t, freq_t f) {
+  dt_sweep_fresh = false;
   if (t == ST_CW) { frequency0 = frequency1 = f; return; }
   if (t == ST_START) { frequency0 = f; if (frequency1 < f) frequency1 = f; }
   else { frequency1 = f; if (frequency0 > f) frequency0 = f; }
 }
 static int load_properties(int id) {
   const properties_t *p = &slots[id];
+  dt_sweep_fresh = false;
   cal_status = p->_cal_status; cal_frequency0 = p->_cal_frequency0; cal_frequency1 = p->_cal_frequency1;
   cal_sweep_points = p->_cal_sweep_points; frequency0 = p->_frequency0; frequency1 = p->_frequency1; sweep_points = p->_sweep_points;
   current_props._reserved = p->_reserved;
@@ -403,7 +418,7 @@ static void lcd_line(int x0, int y0, int x1, int y1) {
 }
 #define plot_printf snprintf
 #ifdef DT_LITE_SMITH
-#define DT_LITE_VERSION "v2.1 - NanoVNA-H"
+#define DT_LITE_VERSION "v2.2 - NanoVNA-H"
 #else
 #define DT_LITE_VERSION "LITE 0.16"
 #endif
@@ -427,7 +442,7 @@ static const char *sim_keys[4];   // the soft key labels as last drawn (see L_KE
 // Test driver
 //------------------------------------------------------------------------------
 static int fails, shot_n;
-static void loop_once(void) { sim_sweep(); dt_ui_draw(REDRAW_PLOT); sim_now += 300; }
+static void loop_once(void) { sim_sweep(); dt_sweep_fresh = true; dt_ui_draw(REDRAW_PLOT); sim_now += 300; }
 static void shot(const char *name) {
   char path[256]; snprintf(path, sizeof path, "out_lite/%02d_%s.ppm", ++shot_n, name);
   FILE *f = fopen(path, "wb"); fprintf(f, "P6 240 320 255\n"); fwrite(fb, 1, sizeof fb, f); fclose(f);
@@ -900,12 +915,14 @@ int main(int argc, char **argv) {
   L.sel = SX(LM_DFU); push(); expect("firmware update asks first", L.dfu_armed && !dfu_entered); screen("menu_dfu_armed");
   jog(1); jog(-1); push(); expect("moving away cancels the ask", L.dfu_armed && !dfu_entered);
   push(); expect("second press enters firmware mode", dfu_entered == 1);
+#ifndef DT_LITE_SMITH
   // issue #20: the stock USB / SERIAL connection flag, which DipStick had no way to change
   L.sel = SX(LM_LINK); { int sv = config_saves; screen("menu_link");
     expect("PC link shown as USB", !strcmp(l_menu_label(LM_LINK), "PC link") && !strcmp(l_menu_value(LM_LINK), "USB"));
     push(); expect("PC link -> serial port, console moved, saved", sim_serial == 1 && sim_console_resets == 1 && config_saves > sv && !strcmp(l_menu_value(LM_LINK), "serial port"));
     screen("menu_link_serial");
     push(); expect("PC link back to USB", sim_serial == 0 && !strcmp(l_menu_value(LM_LINK), "USB")); }
+#endif
   // issue #19: touch calibration started by tapping its row must wait for that finger to lift
   L.sel = SX(LM_TOUCH); { int runs = touch_cal_runs, sv = config_saves; push();
     expect("touch calibration by the jog push runs, and is saved", touch_cal_runs == runs + 1 && rotation == L_ROT_PORTRAIT && config_saves == sv + 1);
@@ -1228,14 +1245,22 @@ int main(int argc, char **argv) {
     keyl("BACK"); expect("BACK returns to Settings", L.view == LV_SETTINGS && L.sel == SX(LM_QREF));
     // 13. NorthernStudios DipStick V2 Big RF Instruments (Signal Gen, LCR/SRF, TDR Fault Graph, Xtal Analyzer)
     printf("13. Big RF Instruments (CW Signal Gen, LCR/SRF, TDR Fault Graph, Xtal Analyzer)\n");
-    // CW Signal Generator
-    l_siggen_open(); expect("Signal Gen starts safely with TX OFF", L.view == LV_SIGGEN && !L.sg_on && !sim_sg_on);
-    tap(120, 115); expect("tap freq box opens CW keypad", L.view == LV_KEYPAD && L.kp_target == LKP_SIGGEN);
+    // CW Signal Generator (verifies CLK2 audio codec clock stays alive & TX OFF on keypad!)
+    sim_clk2_alive = 1;
+    l_siggen_open(); expect("Signal Gen starts safely with TX OFF & CLK2 alive", L.view == LV_SIGGEN && !L.sg_on && !sim_sg_on && sim_clk2_alive);
+    keyl("TX ON"); expect("TX ON drives Si5351", L.sg_on == 1 && sim_sg_on == 1 && sim_clk2_alive);
+    tap(120, 115); expect("tap freq box mutes TX & opens CW keypad", L.view == LV_KEYPAD && L.kp_target == LKP_SIGGEN && !L.sg_on && !sim_sg_on && sim_clk2_alive);
     for (const char *q = "145.5"; *q; q++) l_kp_press(*q);
-    keyl("MHz"); expect("CW freq set to 145.5 MHz", L.view == LV_SIGGEN && L.sg_f == 145500000);
-    keyl("TX ON"); expect("TX ON drives Si5351 at 145.5 MHz", L.sg_on == 1 && sim_sg_on == 1 && sim_sg_freq == 145500000);
+    keyl("MHz"); expect("CW freq set to 145.5 MHz (TX stays safely OFF)", L.view == LV_SIGGEN && L.sg_f == 145500000 && !L.sg_on && !sim_sg_on);
+    keyl("TX ON"); expect("TX ON drives Si5351 at 145.5 MHz", L.sg_on == 1 && sim_sg_on == 1 && sim_sg_freq == 145500000 && sim_clk2_alive);
     screen("siggen");
-    keyl("MENU"); expect("leaving Signal Gen turns TX OFF & resumes sweep", L.view == LV_MENU && !L.sg_on && (sweep_mode & SWEEP_ENABLE));
+    keyl("MENU"); expect("leaving Signal Gen turns TX OFF, keeps CLK2 alive & resumes sweep", L.view == LV_MENU && !L.sg_on && sim_clk2_alive && (sweep_mode & SWEEP_ENABLE));
+    // Verify sweep-freshness guard: band step does not analyze previous band's sweep
+    l_open_band(5); l_go(LV_CHECK, 0); loop_once(); loop_once();
+    expect("20m swept and analysed", L.have && dt_band == 5);
+    dt_sweep_fresh = true; l_band_step(1); dt_ui_draw(REDRAW_PLOT);
+    expect("17m waits for fresh sweep (no stale 20m data)", dt_band == 6 && !L.have);
+    loop_once(); expect("17m fresh sweep analysed", L.have);
     // LCR / SRF Meter (simulated 1.2 uH inductor with ~14.18 MHz SRF)
     attached = PART_LCR; l_open_band(5); l_go(LV_LCR, 0); L.marker = 25; loop_once();
     expect("LCR / SRF open on 20m", L.view == LV_LCR && L.have);

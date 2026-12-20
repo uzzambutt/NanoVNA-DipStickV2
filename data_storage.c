@@ -81,6 +81,8 @@ int caldata_save(uint32_t id) {
   current_props.magic = PROPERTIES_MAGIC;
   current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum);
 
+  // Invalidate cached checksum before modifying flash
+  checksum_ok &= ~(1U << id);
   // write to flash
   uint16_t *dst = (uint16_t*)calibration_slot_area(id);
   flash_program_half_word_buffer(dst, (uint16_t*)&current_props, sizeof(properties_t));
@@ -128,6 +130,11 @@ int caldata_recall(uint32_t id) {
   lastsaveid = id;
   // duplicated saved data onto sram to be able to modify marker/trace
   memcpy(&current_props, src, sizeof(properties_t));
+#ifdef __DT_LITE__
+  // Lite shows frequency-domain readings only. A slot saved by stock firmware with TDR on
+  // keeps DOMAIN_TIME: clear it in RAM only so sweeps are not transformed (#218).
+  props_mode &= ~DOMAIN_MODE;
+#endif
   return 0;
 }
 

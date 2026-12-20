@@ -103,7 +103,16 @@ static const int16_t sincos_tbl[48][2] = {
   {-30274,-12540}, {-32488,  4277}, {-25997, 19948}, {-12540, 30274}
 };
 #elif FREQUENCY_OFFSET==3000*(AUDIO_ADC_FREQ/AUDIO_SAMPLES_COUNT/1000)
-// static Table for 6kHz IF and 96kHz audio ADC (or 3kHz IF and 48kHz ADC) audio ADC
+// static Table for 12kHz IF / 192kHz ADC (or 6kHz / 96kHz, 3kHz / 48kHz): 16 samples/period
+#ifdef DT_LITE_SMITH
+#define DSP_SINCOS_MASK 31
+static const int16_t sincos_tbl[16][2] = {
+  {  3212, 32610}, { 15447, 28899}, { 25330, 20788}, { 31357,  9512},
+  { 32610, -3212}, { 28899,-15447}, { 20788,-25330}, {  9512,-31357},
+  { -3212,-32610}, {-15447,-28899}, {-25330,-20788}, {-31357, -9512},
+  {-32610,  3212}, {-28899, 15447}, {-20788, 25330}, { -9512, 31357}
+};
+#else
 static const int16_t sincos_tbl[48][2] = {
   {  3212, 32610}, { 15447, 28899}, { 25330, 20788}, { 31357,  9512},
   { 32610, -3212}, { 28899,-15447}, { 20788,-25330}, {  9512,-31357},
@@ -118,6 +127,7 @@ static const int16_t sincos_tbl[48][2] = {
   { -3212,-32610}, {-15447,-28899}, {-25330,-20788}, {-31357, -9512},
   {-32610,  3212}, {-28899, 15447}, {-20788, 25330}, { -9512, 31357}
 };
+#endif
 #elif FREQUENCY_OFFSET==2000*(AUDIO_ADC_FREQ/AUDIO_SAMPLES_COUNT/1000)
 // static Table
 static const int16_t sincos_tbl[48][2] = {
@@ -151,8 +161,14 @@ dsp_process(audio_sample_t *capture, size_t length)
   do{
     int16_t ref = capture[i+0];
     int16_t smp = capture[i+1];
+#ifdef DSP_SINCOS_MASK
+    uint32_t j = i & DSP_SINCOS_MASK;
+    int32_t sin = ((const int16_t *)sincos_tbl)[j+0];
+    int32_t cos = ((const int16_t *)sincos_tbl)[j+1];
+#else
     int32_t sin = ((int16_t *)sincos_tbl)[i+0];
     int32_t cos = ((int16_t *)sincos_tbl)[i+1];
+#endif
     samp_s+= (smp * sin)/16;
     samp_c+= (smp * cos)/16;
     ref_s += (ref * sin)/16;

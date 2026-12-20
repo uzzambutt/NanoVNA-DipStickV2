@@ -216,14 +216,29 @@
 
   $('btnConnect').addEventListener('click', async () => {
     try {
+      if (dev) { try { await dev.close(); } catch (_) {} dev = null; }
       dev = await navigator.usb.requestDevice({ filters: [{ vendorId: STM_VID, productId: STM_PID }] });
       await dev.open();
       if (dev.configuration === null) await dev.selectConfiguration(1);
+      // Verify STM32F072xB 128 KB (64 x 2 KB pages) via DFU alt-0 interface descriptor string
+      // so a NanoVNA-H4 (STM32F303 256 KB: 128*0002Kg) cannot be accidentally bricked!
+      const alt0 = dev.configuration?.interfaces?.[0]?.alternates?.[0];
+      const ifName = alt0?.interfaceName || '';
+      if (ifName) {
+        log('DFU interface: ' + ifName);
+        if (/128\*0002K|256\*0002K|064\*0004K/i.test(ifName)) {
+          try { await dev.close(); } catch (_) {}
+          throw new Error('Detected 256 KB flash (' + ifName + ') — this looks like a NanoVNA-H4 (STM32F303), NOT a 2.8" NanoVNA-H! Aborted for safety.');
+        }
+        if (!/064\*0002K/i.test(ifName)) {
+          log('WARNING: Unrecognized DFU memory layout (' + ifName + '). Expected 064*0002Kg (STM32F072).');
+        }
+      }
       await dev.claimInterface(0);
       await dev.selectAlternateInterface(0, 0);
       await clearToIdle();
-      setPill('devStatus', `Connected (${dev.productName || 'STM32 DFU'})`, 'ok');
-      log('Connected to STM32 Bootloader (0483:df11) in dfuIDLE.');
+      setPill('devStatus', `Connected (STM32F072 DFU)`, 'ok');
+      log('Connected to STM32F072 Bootloader (0483:df11) in dfuIDLE.');
       updateButtons();
     } catch (e) {
       dev = null;
@@ -249,15 +264,15 @@
   $('btnFetchLatest').addEventListener('click', async () => {
     try {
       setPill('fwStatus', 'Fetching release...');
-      log('Querying GitHub API for latest NanoVNA-DipStickV2 release...');
-      const rel = await fetch('https://api.github.com/repos/uzzambutt/NanoVNA-DipStickV2/releases/latest');
-      if (!rel.ok) throw new Error('No GitHub Release published yet (HTTP ' + rel.status + '). Use Choose Local .bin File instead.');
-      const j = await rel.json();
-      const asset = (j.assets || []).find(a => a.name.endsWith('.bin'));
-      if (!asset) throw new Error('Release has no .bin asset.');
-      const res = await fetch(asset.browser_download_url);
-      if (!res.ok) throw new Error('Download failed (HTTP ' + res.status + ').');
-      await loadFirmware(new Uint8Array(await res.arrayBuffer()), asset.name);
+      let tag = 'latest';
+      try {
+        const rel = await fetch('https://api.github.com/repos/uzzambutt/NanoVNA-DipStickV2/releases/latest');
+        if (rel.ok) { const j = await rel.json(); if (j.tag_name) tag = j.tag_name; }
+      } catch (_) {}
+      log(`Downloading NanoVNA-NS (${tag}) from GitHub Pages (same-origin)...`);
+      const res = await fetch('./NanoVNA-NS.bin', { cache: 'no-store' });
+      if (!res.ok) throw new Error('Same-origin ./NanoVNA-NS.bin unavailable (HTTP ' + res.status + '). Download NanoVNA-NS.bin from GitHub Releases and use Choose Local .bin File.');
+      await loadFirmware(new Uint8Array(await res.arrayBuffer()), `NanoVNA-NS-${tag}.bin`);
     } catch (e) {
       setPill('fwStatus', 'Fetch failed', 'err');
       log('NOTE: ' + e.message);
@@ -281,8 +296,10 @@
       }
       await clearToIdle();
       const blob = new Blob([out], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = 'h-backup.bin'; a.click();
+      a.href = url; a.download = 'h-backup.bin'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
       setPill('flashStatus', 'Backup saved (128 KB)', 'ok');
       log('Saved full 128 KB flash backup to h-backup.bin.');
     } catch (e) {

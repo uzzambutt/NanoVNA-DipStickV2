@@ -168,8 +168,13 @@ const float sin_table_256[256/4 + 1] = {
 //         !!! FFT_N must be <= SIN_TABLE_N !!!
 // FFT_SIZE = 1 << FFT_N
 #if   FFT_SIZE == 256 // Use bigger SIN table, provide less error in sin/cos calculations
+#ifdef DT_LITE_SMITH
+#define SIN_TABLE   sin_table_256
+#define SIN_TABLE_N  8
+#else
 #define SIN_TABLE   sin_table_512
 #define SIN_TABLE_N  9
+#endif
 #define FFT_N        8
 #elif FFT_SIZE == 512
 #define SIN_TABLE   sin_table_512

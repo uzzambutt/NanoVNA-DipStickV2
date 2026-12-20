@@ -96,17 +96,16 @@ jobs:
 
           > **Hardware Warning:** Built exclusively for the **2.8" NanoVNA-H (\`STM32F072\`, 128 KB flash)**. Do **not** flash onto a NanoVNA-H4, F V2, or V2_2. Existing calibrations stored at \`0x08018000\` are preserved (do not perform a full-chip erase).
 
-          ### What's New & Inside
-          - **Redesigned Hardware-First Portrait UI:** Clean industrial Flipper/Braun-inspired interface with unboxed vector icons, solid-shadow focus pills, dotted scrollbar, custom anti-aliased folded-ribbon \`N\` brand logo, and **5 Hardware Themes** (\`PAPER\`, \`FLIPPER\`, \`CARBON\`, \`MONO\`, \`GREEN\`) with 1-tap \`[THEME]\` cycling on Home.
-          - **Full 4-Chart RF Suite:** SWR Chart (with **Fine \`1.0–2.0\` Zoom**, \`[HOLD]\` / live \`[ENV]\` min-SWR envelope, \`[MIN]\`), **Smith Chart** (50 Ω & 75 Ω re-referenced via \`dt_point()\` with live reflection vector \`|Γ|\`, phase \`°\`, Return Loss \`dB\`, and \`L / C\`), **\`R + jX\` Chart**, and **LogMag S11** (\`0\` to \`-40 dB\`).
-          - **Upgraded Tune Mode & Antenna Check:** Full-width ledger rows with auto-scaling impedance (\`Ω\` / \`kΩ\`), \`RL / POWER\`, \`Reflected %\`, \`EQ. L / C\`, and 1-tap jump to L-Match.
-          - **PORT 2 (\`S21\`) Through Analyzer:** \`0\` to \`-60 dB\` transmission sweep, 1-press RAM \`THRU 0 dB\` normalization, automatic **\`-3 dB\` Bandwidth & \`Q\`-factor**, \`[PEAK]\` jump, and **S21 Phase (\`±180°\`)** toggle.
-          - **4 Built-In RF Bench Instruments (RF Lab):**
-            - **CW RF Signal Generator** (\`50 kHz – 900 MHz\` on PORT 1, 2–8 mA drive, safe TX OFF default)
-            - **LCR / Component & Self-Resonant Frequency (SRF) Meter** with live reactance sparkline
-            - **Visual Cable Fault Graph (TDR)** (Hann-windowed IDFT, \`1×–8×\` zoom, ft/m, peak cursor)
-            - **Quartz Crystal (Xtal) Analyzer** (\`Fs\`, \`Fp\`, Insertion Loss, Motional \`Rm\`, \`-3 dB BW\`, \`Q\`)
-          - **Field-Ready Extras:** L-Match Network Calculator (\`50 Ω\` / \`75 Ω\`), Custom Sweep with presets, 12-band Coax Loss Table + Custom VF, VHF/UHF Multi-Band Scan, Quick Reference + **Dipole / \`¼λ\` Cut-Length Helper**, Grouped 4-Tab Band Picker (incl. **ADS-B 978/1090 MHz**), updated **\`NanoVNA-DipStickV2\` About QR code**, and full **NanoVNA-Saver / NanoVNA-App** USB compatibility.
+          ### What's New in ${TAG} — Hardware Stability, Upstream Safety & Flash/RAM Foundation
+          - **Fixed Signal Gen `CLK2` Codec Lockup:** Signal Gen TX OFF now mutes only RF outputs (`CLK0`/`CLK1`) while keeping `CLK2` (8 MHz TLV320AIC3204 codec clock) running and invalidates `clk_cache[0..2]` on reset—eliminating permanent `DSP_WAIT` hangs when returning to sweeps or running USB scans. Also mutes TX automatically when opening keypad or entering DFU, eliminates PLL-reset glitches on jog steps, and displays accurate `1x/3x/5x/7x/9x` harmonics.
+          - **Fixed STM32F072 Flash Write Safety:** Fixed `FLASH->SR & FLASH_SR_BSY` wait mask (was `==`), added status flag clearing + `FLASH_CR_LOCK` re-locking, and invalidated `caldata_save()` checksum cache before flashing.
+          - **Upstream P0 Hardware Crash Fixes Ported:**
+            - 4-byte aligned `spi_buffer` + `DOMAIN_TIME` clear on slot load (`#218` — fixes Cortex-M0 HardFault on stock TDR slots, verified by `check_lite.sh`).
+            - Boot-time SD card SPI mode switch on `SMITH=1` (`#180` — prevents an inserted SD card from corrupting shared LCD SPI transfers).
+            - Sweep-freshness guard (`dt_sweep_fresh`) so changing bands never flashes or analyzes the previous band's sweep.
+            - Fixed swapped `cmd_save`/`cmd_recall` USB printf arguments, disabled portrait-overflowing stock sweep progress bar, and restored `-O2` optimization on `dsp.c`.
+          - **WebUSB Flasher Safety & CORS Fix (`docs/index.html`):** Verifies the STM32F072 DFU memory layout (`064*0002Kg`) to block accidental NanoVNA-H4 flashing, and downloads `./NanoVNA-NS.bin` same-origin from GitHub Pages (zero CORS errors).
+          - **Major Flash, RAM & Stack Reclamation (+3.3 KB Flash, +712 B Net RAM):** Disabled unused USART1 serial console on `SMITH=1`, compacted 2-bit fonts (`6 B` glyphs + `2b/6b` RLE huge digits), moved DSP 12 kHz table to 64 B ROM, added shared transient RAM overlay (`dt_work_buf`), and bumped Cortex-M0 `.pstack` (`512 -> 640 B`) and `.mstack` (`256 -> 384 B`).
 
           ### Firmware Build Details
           - **Files:** \`NanoVNA-NS.bin\` (identical copy also attached as \`H.bin\`)

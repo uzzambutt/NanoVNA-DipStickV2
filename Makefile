@@ -93,12 +93,20 @@ endif
 # Stack size to be allocated to the Cortex-M process stack. This stack is
 # the stack used by the main() thread.
 ifeq ($(USE_PROCESS_STACKSIZE),)
+ ifeq ($(SMITH),1)
+  USE_PROCESS_STACKSIZE = 0x280
+ else
   USE_PROCESS_STACKSIZE = 0x200
+ endif
 endif
 # Stack size to the allocated to the Cortex-M main/exceptions stack. This
 # stack is used for processing interrupts and exceptions.
 ifeq ($(USE_EXCEPTIONS_STACKSIZE),)
+ ifeq ($(SMITH),1)
+  USE_EXCEPTIONS_STACKSIZE = 0x180
+ else
   USE_EXCEPTIONS_STACKSIZE = 0x100
+ endif
 endif
 #
 # Architecture or project specific options
@@ -265,8 +273,9 @@ else
 endif
 # DipStick Lite with a Smith chart and no SD card support: make TARGET=F072 SMITH=1
 ifeq ($(SMITH),1)
- UDEFS+= -DDT_LITE_SMITH
- USE_OPT := $(subst -Os,-Oz,$(USE_OPT)) -fno-jump-tables
+ UDEFS+= -DDT_LITE_SMITH -DCRT1_AREAS_NUMBER=1
+ USE_OPT := $(subst -Os,-Oz,$(USE_OPT)) -fno-jump-tables -flto-partition=one
+ USE_LDOPT+= --sort-section=alignment
 endif
 #Enable if use RTC and need auto select source LSE or LSI
 UDEFS+= -DVNA_AUTO_SELECT_RTC_SOURCE
@@ -306,7 +315,7 @@ DT_HOT_SRC = dsp
 else
 DT_HOT_SRC = dsp vna_math
 endif
-$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Os,-O2,$(OPT))
+$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Oz,-O2,$(subst -Os,-O2,$(OPT)))
 endif
 
 flash: build/$(PROJECT).bin

@@ -265,7 +265,11 @@ static void draw_text(const dt_prim_t *p) {
   for (const char *s = p->u.t.s; *s; s++) {
     const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
     if (!g) continue;
+#ifdef DT_LITE_SMITH
+    draw_glyph(x, p->y + g->yo, p->u.t.f, g, p->c);
+#else
     draw_glyph(x + g->xo, p->y + g->yo, p->u.t.f, g, p->c);
+#endif
     x += g->adv;
   }
 }

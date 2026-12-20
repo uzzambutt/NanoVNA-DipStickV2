@@ -212,7 +212,11 @@
 /*
  * SERIAL driver system settings.
  */
+#ifdef DT_LITE_SMITH
+#define STM32_SERIAL_USE_USART1             FALSE
+#else
 #define STM32_SERIAL_USE_USART1             TRUE
+#endif
 #define STM32_SERIAL_USE_USART2             FALSE
 #define STM32_SERIAL_USART1_PRIORITY        2
 #define STM32_SERIAL_USART2_PRIORITY        3

@@ -173,13 +173,13 @@ CSRC = $(STARTUPSRC) \
        $(STREAMSSRC) \
        usbcfg.c \
        main.c common.c si5351.c tlv320aic3204.c dsp.c plot.c ui.c lcd.c data_storage.c hardware.c vna_math.c \
+       FatFs/ff.c \
        vna_modules/dt_fonts.c
 
 ifeq ($(SMITH),1)
 CSRC += vna_modules/dt_qr.c
 else
-CSRC += FatFs/ff.c \
-        FatFs/ffunicode.c \
+CSRC += FatFs/ffunicode.c \
         fonts/numfont16x22.c \
         fonts/Font5x7.c \
         fonts/Font6x10.c \

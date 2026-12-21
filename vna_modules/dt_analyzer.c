@@ -596,6 +596,10 @@ void dt_cable_analyze(dt_cable_t *c, freq_t f_lo, freq_t f_hi) {
   c->loss_hi = dt_loss_at(f_hi);
 }
 
+#ifdef DT_LITE_SMITH
+dt_work_buf_t dt_work_buf;
+uint8_t dt_work_owner = DT_WORK_NONE;
+#else
 //------------------------------------------------------------------------------
 // Coax Test. A line's input impedance with the far end open is -jZ0 cot(bl), and
 // with it shorted jZ0 tan(bl): their product is Z0 squared at every frequency,
@@ -604,13 +608,7 @@ void dt_cable_analyze(dt_cable_t *c, freq_t f_lo, freq_t f_hi) {
 // are left out: only those where |Zshort / Zopen| is between 0.1 and 10 count.
 //------------------------------------------------------------------------------
 #define DT_COAX_KEEP 101                        // open-end points kept (every stride-th): 404 bytes
-#ifdef DT_LITE_SMITH
-dt_work_buf_t dt_work_buf;
-uint8_t dt_work_owner = DT_WORK_NONE;
-#define dt_open_g (dt_work_buf.coax_open)
-#else
 static int16_t dt_open_g[DT_COAX_KEEP][2];      // open-end reflection, x 32000
-#endif
 static uint8_t dt_coax_stride;
 static int8_t  dt_coax_slot = -1;
 static uint16_t dt_coax_n;
@@ -641,9 +639,6 @@ int dt_coaxtest_open(dt_cable_t *c) {
   }
   dt_coax_stride = (uint8_t)((sweep_points + DT_COAX_KEEP - 1) / DT_COAX_KEEP);
   dt_coax_n = (sweep_points + dt_coax_stride - 1) / dt_coax_stride;
-#ifdef DT_LITE_SMITH
-  dt_work_owner = DT_WORK_COAX;
-#endif
   for (int i = 0; i < dt_coax_n; i++)
     for (int k = 0; k < 2; k++) {
       float v = measured[0][i * dt_coax_stride][k];
@@ -664,16 +659,9 @@ static void dt_g2z(float gr, float gi, float *zr, float *zi) {
   *zi = 50.0f * (gi * dr + nr * gi) / d;
 }
 
-#ifdef DT_LITE_SMITH
-__attribute__((noinline, used))
-#endif
 float dt_coaxtest_z0(dt_cable_t *c) {
   c->flags = 0;
-#ifdef DT_LITE_SMITH
-  if (dt_coax_slot < 0 || dt_work_owner != DT_WORK_COAX) return 0;
-#else
   if (dt_coax_slot < 0) return 0;
-#endif
   dt_coax_sweep(dt_coax_slot);
   dt_cable_analyze(c, frequency0, frequency1);
   if (!(c->flags & DT_CABLE_VALID) || !(c->flags & DT_CABLE_SHORT) || (c->flags & DT_CABLE_LOADED)) return -1;
@@ -691,6 +679,7 @@ float dt_coaxtest_z0(dt_cable_t *c) {
   }
   return k >= 5 ? sum / k : 0;
 }
+#endif
 
 int dt_band_cal_slot(int b) {
   if (b < 0 || b >= DT_BAND_COUNT) return -1;

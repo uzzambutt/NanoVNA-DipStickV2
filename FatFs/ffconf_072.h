@@ -25,12 +25,20 @@
 /   3: f_lseek() function is removed in addition to 2. */
 
 
+#ifdef DT_LITE_SMITH
+#define FF_USE_FIND		0
+#else
 #define FF_USE_FIND		1
+#endif
 /* This option switches filtered directory read functions, f_findfirst() and
 /  f_findnext(). (0:Disable, 1:Enable 2:Enable with matching altname[] too) */
 
 
+#ifdef DT_LITE_SMITH
+#define FF_USE_MKFS		1
+#else
 #define FF_USE_MKFS		0
+#endif
 /* This option switches f_mkfs() function. (0:Disable or 1:Enable) */
 
 
@@ -224,7 +232,11 @@
 / System Configurations
 /---------------------------------------------------------------------------*/
 
+#ifdef DT_LITE_SMITH
+#define FF_FS_TINY		1
+#else
 #define FF_FS_TINY		0
+#endif
 /* This option switches tiny buffer configuration. (0:Normal or 1:Tiny)
 /  At the tiny configuration, size of file object (FIL) is shrinked FF_MAX_SS bytes.
 /  Instead of private sector buffer eliminated from the file object, common sector
@@ -237,10 +249,17 @@
 /  Note that enabling exFAT discards ANSI C (C89) compatibility. */
 
 
+#ifdef DT_LITE_SMITH
+#define FF_FS_NORTC		1
+#define FF_NORTC_MON	1
+#define FF_NORTC_MDAY	1
+#define FF_NORTC_YEAR	2026
+#else
 #define FF_FS_NORTC		0
 #define FF_NORTC_MON	1
 #define FF_NORTC_MDAY	1
 #define FF_NORTC_YEAR	2020
+#endif
 /* The option FF_FS_NORTC switches timestamp functiton. If the system does not have
 /  any RTC function or valid timestamp is not needed, set FF_FS_NORTC = 1 to disable
 /  the timestamp function. Every object modified by FatFs will have a fixed timestamp
@@ -251,7 +270,11 @@
 /  These options have no effect in read-only configuration (FF_FS_READONLY = 1). */
 
 
+#ifdef DT_LITE_SMITH
+#define FF_FS_NOFSINFO	3
+#else
 #define FF_FS_NOFSINFO	0
+#endif
 /* If you need to know correct free space on the FAT32 volume, set bit 0 of this
 /  option, and f_getfree() function at first time after volume mount will force
 /  a full FAT scan. Bit 1 controls the use of last allocated cluster number.

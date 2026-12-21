@@ -1195,6 +1195,13 @@ void ili9341_test(int mode) {
 
 // Local values for SD card state
 static uint8_t CardStatus  = 0;      // Status: power on, write protect and Type 0:MMC, 1:SDC, 2:Block addressing
+#if FF_USE_MKFS == 1 || defined(DT_LITE_SMITH)
+static uint32_t CardSectors = 0;     // Card capacity in 512-byte sectors (from CSD CMD9)
+#endif
+#ifdef DT_LITE_SMITH
+uint32_t sd_card_sectors(void) { return CardSectors; }
+uint8_t  sd_card_status(void)  { return CardStatus; }
+#endif
 
 // Debug functions, 0 to disable
 #define DEBUG    0
@@ -1436,7 +1443,7 @@ static uint8_t SD_SendCmd(uint8_t cmd, uint32_t arg) {
   return r1;
 }
 
-#if 0
+#if FF_USE_MKFS == 1 || defined(DT_LITE_SMITH)
 // Transmit command to SD and receive data
 static uint8_t SD_SendCmdData(uint8_t cmd, uint32_t arg, void *buff, int size) {
   uint8_t sts = SD_SendCmd(cmd, arg);
@@ -1527,22 +1534,21 @@ DSTATUS disk_initialize(BYTE pdrv) {
       for (int i = 0; i < 16*4; i++) {DEBUG_PRINT(" %02x", buff[i]); if ((i&0xF) == 0xF) DEBUG_PRINT("\r\n");}
     }
 #endif
-#if 0
-    uint8_t csd[16];
-    if (SD_SendCmdData(CMD9, 0, csd, 16) == 0) {
-      // Read CSD, and detect card sectors count
-   	  DEBUG_PRINT(" CSD =");
-      for (int i = 0; i < 16; i++) {DEBUG_PRINT(" %02x", csd[i]);} DEBUG_PRINT("\r\n");
-      uint32_t n, csize;
-      if ((csd[0] >> 6) == 1)  {                                                           // SDHC or SDEC V2 format
-        csize = ((uint32_t)csd[7]<<16)|((uint32_t)csd[8]<< 8)|((uint32_t)csd[9]<< 0);      //  C_SIZE [69:48] (on V2 additional 6 bits reserved and = 0)
-        n = 10;                                                                            //  Mult = 1<<10
+#if FF_USE_MKFS == 1 || defined(DT_LITE_SMITH)
+    CardSectors = 0;
+    if (type) {
+      uint8_t csd[16];
+      if (SD_SendCmdData(CMD9, 0, csd, 16) == 0) {
+        uint32_t n, csize;
+        if ((csd[0] >> 6) == 1) {                                                              // SDHC or SDXC V2 format
+          csize = ((uint32_t)(csd[7] & 0x3F) << 16) | ((uint32_t)csd[8] << 8) | csd[9];        // C_SIZE [69:48]
+          n = 10;                                                                              // Mult = 1<<10 (512 KB units)
+        } else {                                                                               // MMC or SDC V1
+          csize = ((uint32_t)(csd[6] & 0x03) << 10) | ((uint32_t)csd[7] << 2) | (csd[8] >> 6); // C_SIZE [73:62]
+          n = (csd[5] & 0x0F) + (((csd[9] & 0x03) << 1) | (csd[10] >> 7)) + 2 - 9;
+        }
+        CardSectors = (csize + 1) << n;
       }
-      else {                                                                               // MMC or SDC V1
-        csize = ((uint32_t)(csd[6]&0x3)<<10)|((uint32_t)csd[7]<<2)|((uint32_t)csd[8]>>6);  //  C_SIZE [73:62]
-        n = (csd[5]&0x0F) + (((csd[9]&0x3)<<1)|(csd[10]>>7)) + 2 - 9;                      //  Mult = 1<<(READ_BL_LEN[83:80] + C_SIZE_MULT[49:47] + 2 - 9)
-      }
-      CardSectors = (csize+1)<<n;
     }
 #endif
   }
@@ -1568,6 +1574,7 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, DWORD sector, UINT count) {
   r_time-= chVTGetSystemTimeX();
 #endif
   SD_Select_SPI(SD_SPI_RX_SPEED);
+#if !defined(DT_LITE_SMITH)
   // convert to byte address if no block mode
   if (!(CardStatus & CT_BLOCK)) sector*= SD_SECTOR_SIZE;
   if (count == 1) {                               // Read single block
@@ -1578,6 +1585,13 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, DWORD sector, UINT count) {
       buff+= SD_SECTOR_SIZE;
     SD_SendCmd(CMD12, 0);                         // Finish multiple block read
   }
+#else
+  while (SD_SendCmd(CMD17, (CardStatus & CT_BLOCK) ? sector : sector * SD_SECTOR_SIZE) == 0 &&
+         SD_RxDataBlock(buff, SD_SECTOR_SIZE, SD_TOKEN_START_BLOCK) && --count) {
+    sector++;
+    buff += SD_SECTOR_SIZE;
+  }
+#endif
   SD_Unselect_SPI();
 #if DEBUG == 1
   r_time+= chVTGetSystemTimeX();
@@ -1616,7 +1630,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE* buff, DWORD sector, UINT count) {
   w_time-= chVTGetSystemTimeX();
 #endif
   SD_Select_SPI(SD_SPI_SPEED);
-#if 1                                                 // Write multiple block mode
+#if !defined(DT_LITE_SMITH)                           // Write multiple block mode
   // convert to byte address if no block mode
   if (!(CardStatus & CT_BLOCK)) sector*= SD_SECTOR_SIZE;
   if (count == 1) {                                   // Write single block
@@ -1681,21 +1695,15 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void* buff) {
     break;
 #endif
 #if FF_USE_MKFS == 1
-    // Retrieves erase block size of the flash memory media in unit of sector into the DWORD variable pointed by buff.
-    // The allowable value is 1 to 32768 in power of 2. Return 1 if the erase block size is unknown or non flash memory media.
-    // This command is used by only f_mkfs function and it attempts to align data area on the erase block boundary.
-    // It is required when FF_USE_MKFS == 1.
     case GET_BLOCK_SIZE:
-   	 *(uint16_t*) buff = ;//SD_SECTOR_SIZE;
+      *(DWORD *)buff = 128;
       res = RES_OK;
     break;
-    // Retrieves number of available sectors, the largest allowable LBA + 1, on the drive into the LBA_t variable pointed by buff.
-    // This command is used by f_mkfs and f_fdisk function to determine the size of volume/partition to be created.
-    // It is required when FF_USE_MKFS == 1.
     case GET_SECTOR_COUNT:
-      *(uint32_t*)buff = CardSectors;
-      res = RES_OK;
-    }
+      if (CardSectors) {
+        *(LBA_t *)buff = CardSectors;
+        res = RES_OK;
+      }
     break;
 #endif
   }

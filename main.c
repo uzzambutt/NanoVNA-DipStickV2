@@ -118,7 +118,7 @@ bool dt_console_waiting(void) { return shell_function != 0; }
 // Enable config command
 #define ENABLE_CONFIG_COMMAND
 #endif
-#ifdef __USE_SD_CARD__
+#if defined(__USE_SD_CARD__) && !defined(DT_LITE_SMITH)
 // Enable SD card console command
 #define ENABLE_SD_CARD_COMMAND
 #endif

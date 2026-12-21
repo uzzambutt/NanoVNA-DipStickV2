@@ -114,10 +114,9 @@
 #define __DT_ONLY__
 #endif
 // Extended Charts Lite build (make TARGET=F072 SMITH=1): unused Classic-only subsystems
-// (SD card, RTC/backup, data smooth, RLE8 capture, TDR) are left out so the freed flash
-// holds the full Extended Charts & RF Tools suite (Smith, R+jX, LogMag, S21, L-Match, etc.).
+// (RTC/backup, data smooth, RLE8 capture, classic file browser) are left out so the freed
+// flash holds Smith/R+jX/S21, Antenna Designer, smooth 2-bit AA fonts, and microSD saving.
 #if defined(__DT_LITE__) && defined(DT_LITE_SMITH)
-#undef __USE_SD_CARD__
 #undef __USE_RTC__
 #undef __USE_BACKUP__
 #undef __USE_SMOOTH__
@@ -139,9 +138,10 @@
  */
 // If SD card enabled
 #ifdef __USE_SD_CARD__
+#ifndef DT_LITE_SMITH
 // Allow run commands from SD card (config.ini in root)
 #define __SD_CARD_LOAD__
-// Classic-only SD extras, left out of the H4 build to make room for DipStick
+// Classic-only SD extras, left out of the H4 and SMITH=1 builds
 #ifndef NANOVNA_F303
 // Allow screenshots in TIFF format
 #define __SD_CARD_DUMP_TIFF__
@@ -151,6 +151,7 @@
 // Enable SD card file browser, and allow load files from it (Classic only, not on the H4)
 #ifndef NANOVNA_F303
 #define __SD_FILE_BROWSER__
+#endif
 #endif
 #endif
 
@@ -1150,12 +1151,10 @@ void dt_ui_enter(void);             // switch from the classic screens to the DT
 void *plot_scratch_memory(uint32_t *size);
 void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points);
 #ifdef DT_LITE_SMITH
-// Shared transient RAM overlay across mutually exclusive views (Coax Test / Smith / TDR / LCR / Plot)
-enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR, DT_WORK_PLOT };
+// Shared transient RAM overlay across mutually exclusive views (Smith / Plot)
+enum { DT_WORK_NONE = 0, DT_WORK_SMITH, DT_WORK_PLOT };
 typedef union {
-  int16_t coax_open[101][2];
   uint8_t sm_old[SWEEP_POINTS_MAX][2];
-  int8_t  tdr[81];
   uint8_t scratch[SWEEP_POINTS_MAX * 2];
 } dt_work_buf_t;
 extern dt_work_buf_t dt_work_buf;
@@ -1545,7 +1544,15 @@ void     lcd_set_flip(bool flip);
 #include "../FatFs/diskio.h"
 
 // Buffers for SD card use spi_buffer
-#if SPI_BUFFER_SIZE < 2048
+#ifdef DT_LITE_SMITH
+// SMITH=1 uses FF_FS_TINY=1 (sizeof(FATFS)+sizeof(FIL) ~612 B), fitting cleanly inside
+// 1024-pixel (2048 B) spi_buffer alongside 240-px RGB888 LCD readback (720 B).
+#define SD_ALIGN4(n) (((n) + 3u) & ~3u)
+#define fs_volume    ((FATFS *)(((uint8_t *)(&spi_buffer[SPI_BUFFER_SIZE])) - SD_ALIGN4(sizeof(FATFS))))
+#define fs_file      ((FIL   *)(((uint8_t *)fs_volume) - SD_ALIGN4(sizeof(FIL))))
+uint32_t sd_card_sectors(void);
+uint8_t  sd_card_status(void);
+#elif SPI_BUFFER_SIZE < 2048
 #error "SPI_BUFFER_SIZE for SD card support need size >= 2048"
 #else
 // Fat file system work area (at the end of spi_buffer)

@@ -48,14 +48,21 @@ echo "$report"
 # Symbol contract
 fails=0
 syms=$($NM "$ELF" | awk '{print $NF}' | sort -u)
+is_smith=0
+if grep -qx -- "l_smith_screen" <<<"$syms"; then is_smith=1; fi
 while read -r line; do
   line=${line%%#*}; line=${line//[[:space:]]/}
   [ -z "$line" ] && continue
   want=${line:0:1}; name=${line:1}
+  # NanoVNA-NS (SMITH=1) intentionally replaces Coax Test with microSD Card storage
+  if [ "$is_smith" = 1 ] && [ "$name" = "dt_coaxtest_z0" ]; then continue; fi
   if grep -qx -- "$name" <<<"$syms"; then have=1; else have=0; fi
   if [ "$want" = "+" ] && [ $have = 0 ]; then echo "FAIL missing: $name"; fails=$((fails + 1)); fi
   if [ "$want" = "-" ] && [ $have = 1 ]; then echo "FAIL should be gone: $name"; fails=$((fails + 1)); fi
 done < tools/lite_symbols.txt
+if [ "$is_smith" = 1 ] && ! grep -qx -- "disk_initialize" <<<"$syms"; then
+  echo "FAIL missing: disk_initialize (SD card FatFs)"; fails=$((fails + 1))
+fi
 # spi_buffer is also used as float[] (time domain FFT) and holds FatFs's work area: on Cortex-M0
 # a 32-bit store to it faults unless it is 4-byte aligned (#218)
 spi=$($NM "$ELF" | awk '$3 == "spi_buffer" {print $1}')

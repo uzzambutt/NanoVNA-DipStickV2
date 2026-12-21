@@ -179,11 +179,9 @@ static void plot_set_measure_mode(int m) { measure_mode = m; }
 static void request_to_redraw(int f) { (void)f; }
 static const properties_t *get_properties(int id) { return slot_used[id] ? &slots[id] : NULL; }
 #ifdef DT_LITE_SMITH
-enum { DT_WORK_NONE = 0, DT_WORK_COAX, DT_WORK_SMITH, DT_WORK_TDR, DT_WORK_LCR, DT_WORK_PLOT };
+enum { DT_WORK_NONE = 0, DT_WORK_SMITH, DT_WORK_PLOT };
 typedef union {
-  int16_t coax_open[101][2];
   uint8_t sm_old[SWEEP_POINTS_MAX][2];
-  int8_t  tdr[81];
   uint8_t scratch[SWEEP_POINTS_MAX * 2];
 } dt_work_buf_t;
 #endif
@@ -424,11 +422,110 @@ static pixel_t foreground_color, background_color;
 #define FONT_GET_DATA(ch)   (&x6x10_bits[(ch-FONT_START_CHAR)*FONT_GET_HEIGHT])
 #define FONT_GET_WIDTH(ch)  (8-(x6x10_bits[(ch-FONT_START_CHAR)*FONT_GET_HEIGHT]&0x7))
 static int lite_overflow;
+static uint16_t fb_raw[LCD_WIDTH][LCD_HEIGHT];
 static void px(int x, int y, pixel_t c) {
   if (x < 0 || y < 0 || x >= LCD_HEIGHT || y >= LCD_WIDTH) { lite_overflow++; return; }
+  fb_raw[y][x] = c;
   uint16_t v = (uint16_t)((c >> 8) | (c << 8));
   fb[y][x][0] = ((v >> 11) & 31) * 255 / 31; fb[y][x][1] = ((v >> 5) & 63) * 255 / 63; fb[y][x][2] = (v & 31) * 255 / 31;
 }
+#ifdef DT_LITE_SMITH
+static void lcd_read_memory(int x, int y, int w, int h, uint16_t *out) {
+  for (int r = 0; r < h; r++)
+    for (int c = 0; c < w; c++)
+      *out++ = fb_raw[y + r][x + c];
+}
+// Minimal in-memory FatFs + microSD hardware mock for DT_LITE_SMITH simulator tests
+#define __USE_SD_CARD__
+typedef unsigned int UINT;
+typedef uint8_t BYTE;
+typedef uint8_t DSTATUS;
+#define STA_NOINIT 0x01
+typedef enum { FR_OK = 0, FR_DISK_ERR, FR_INT_ERR, FR_NOT_READY, FR_NO_FILE, FR_NO_PATH,
+               FR_INVALID_NAME, FR_DENIED, FR_EXIST, FR_INVALID_OBJECT, FR_WRITE_PROTECTED,
+               FR_INVALID_DRIVE, FR_NOT_ENABLED, FR_NO_FILESYSTEM } FRESULT;
+#define FA_READ 0x01
+#define FA_WRITE 0x02
+#define FA_CREATE_ALWAYS 0x08
+typedef struct { uint8_t win[512]; uint32_t dummy[12]; } FATFS;
+typedef struct { int idx; uint32_t pos; uint32_t dummy[8]; } FIL;
+typedef struct { uint32_t fsize; } FILINFO;
+typedef struct { uint8_t fmt; } MKFS_PARM;
+#define SD_ALIGN4(n) (((n) + 3u) & ~3u)
+#define fs_volume    ((FATFS *)(((uint8_t *)(&spi_buffer[SPI_BUFFER_SIZE])) - SD_ALIGN4(sizeof(FATFS))))
+#define fs_file      ((FIL   *)(((uint8_t *)fs_volume) - SD_ALIGN4(sizeof(FIL))))
+static int sim_sd_mode = 0;       // 0=absent, 1=FAT32 32GB, 2=raw/exFAT 64GB
+static int sim_sd_mounted = 0, sim_sd_dir = 0, sim_sd_mkfs_cnt = 0;
+static struct { char path[32]; uint8_t *data; size_t len, cap; } sim_sd_files[16];
+static int sim_sd_nfiles = 0;
+static void sim_sd_reset(int mode) {
+  for (int i = 0; i < sim_sd_nfiles; i++) free(sim_sd_files[i].data);
+  sim_sd_nfiles = 0; sim_sd_dir = 0; sim_sd_mounted = 0; sim_sd_mode = mode;
+}
+static int sim_sd_find(const char *p) {
+  for (int i = 0; i < sim_sd_nfiles; i++) if (!strcmp(sim_sd_files[i].path, p)) return i;
+  return -1;
+}
+static DSTATUS disk_initialize(BYTE d) { (void)d; return sim_sd_mode ? 0 : STA_NOINIT; }
+static uint8_t sd_card_status(void) { return sim_sd_mode ? 0x8A : 0; }
+static uint32_t sd_card_sectors(void) { return sim_sd_mode == 2 ? (64u * 2048u * 1024u) : sim_sd_mode == 1 ? (32u * 2048u * 1024u) : 0; }
+static FRESULT f_mount(FATFS *fs, const char *p, BYTE opt) {
+  (void)p; (void)opt;
+  if (!fs) { sim_sd_mounted = 0; return FR_OK; }
+  if (!sim_sd_mode) return FR_NOT_READY;
+  if (sim_sd_mode == 2) return FR_NO_FILESYSTEM;
+  sim_sd_mounted = 1;
+  return FR_OK;
+}
+static FRESULT f_mkfs(const char *p, const MKFS_PARM *opt, void *work, UINT len) {
+  (void)p; (void)opt; (void)work;
+  if (!sim_sd_mode || len < 512) return FR_DISK_ERR;
+  sim_sd_reset(1); sim_sd_mkfs_cnt++;
+  return FR_OK;
+}
+static FRESULT f_mkdir(const char *p) {
+  if (!sim_sd_mounted) return FR_NOT_READY;
+  if (!strcmp(p, "NANOVNA")) { if (sim_sd_dir) return FR_EXIST; sim_sd_dir = 1; return FR_OK; }
+  return FR_NO_PATH;
+}
+static FRESULT f_stat(const char *p, FILINFO *fi) {
+  if (!sim_sd_mounted) return FR_NOT_READY;
+  int i = sim_sd_find(p);
+  if (i < 0) return FR_NO_FILE;
+  if (fi) fi->fsize = (uint32_t)sim_sd_files[i].len;
+  return FR_OK;
+}
+static FRESULT f_open(FIL *f, const char *p, BYTE m) {
+  (void)m;
+  if (!sim_sd_mounted || !sim_sd_dir) return FR_NO_PATH;
+  int i = sim_sd_find(p);
+  if (i < 0) {
+    if (sim_sd_nfiles >= 16) return FR_DENIED;
+    i = sim_sd_nfiles++;
+    snprintf(sim_sd_files[i].path, sizeof sim_sd_files[i].path, "%s", p);
+    sim_sd_files[i].data = NULL; sim_sd_files[i].len = sim_sd_files[i].cap = 0;
+  } else {
+    sim_sd_files[i].len = 0;
+  }
+  f->idx = i; f->pos = 0;
+  return FR_OK;
+}
+static FRESULT f_write(FIL *f, const void *b, UINT btw, UINT *bw) {
+  int i = f->idx;
+  if (!sim_sd_mounted || i < 0 || i >= sim_sd_nfiles) return FR_INVALID_OBJECT;
+  if (sim_sd_files[i].len + btw + 1 > sim_sd_files[i].cap) {
+    size_t nc = (sim_sd_files[i].len + btw + 1) * 2 + 256;
+    sim_sd_files[i].data = realloc(sim_sd_files[i].data, nc);
+    sim_sd_files[i].cap = nc;
+  }
+  memcpy(sim_sd_files[i].data + sim_sd_files[i].len, b, btw);
+  sim_sd_files[i].len += btw;
+  sim_sd_files[i].data[sim_sd_files[i].len] = 0;
+  *bw = btw;
+  return FR_OK;
+}
+static FRESULT f_close(FIL *f) { (void)f; return FR_OK; }
+#endif
 static int big_fills;   // clears of a large area: what makes the H's screen blink
 static void lcd_fill(int x, int y, int w, int h) { if (w * h > 20000) big_fills++; for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) px(x + c, y + r, background_color); }
 static int lcd_drawchar_size(uint8_t ch, int x, int y, int size) {
@@ -818,13 +915,10 @@ int main(int argc, char **argv) {
   while (L_CFG_COAX != 0) jog(1);
   keyl("MEASURE"); expect("50 ft RG-58 open", (L.cab.flags & DT_CABLE_VALID) && !(L.cab.flags & DT_CABLE_SHORT)); screen("cable_open");
   cab_end = -1; keyl("MEASURE"); expect("shorted far end", L.cab.flags & DT_CABLE_SHORT); screen("cable_short");
+#ifndef DT_LITE_SMITH
   printf("5b. Coax Test\n");
   long_push();
-#ifdef DT_LITE_SMITH
-  L.sel = LM_TOOLS; push(); L.sel = LT_COAX; push();
-#else
   L.sel = LM_COAX; push();
-#endif
   screen("coax_length");
   L_CFG_FLAGS &= (uint8_t)~L_FLAG_METRES;            // feet
   L.cx_lstep = 2; for (int i = 0; i < 5; i++) jog(1); L.cx_lstep = 0; jog(1); jog(-1);
@@ -832,11 +926,7 @@ int main(int argc, char **argv) {
   live_check("coax length");
   screen("coax_length_set");
   keyl("MENU"); expect("MENU on the length step goes back to the menu", L.view == LV_MENU && L.sel == LM_COAX);
-#ifdef DT_LITE_SMITH
-  push(); L.sel = LT_COAX; push();
-#else
   push();
-#endif
   expect("back in Coax Test, length kept", L.view == LV_COAX && L.cx_len10 == 500);
   { int was = L.cx_lstep; tap(120, 114); expect("tapping STEP changes the step", L.cx_lstep == (was + 1) % 3); }
   keyl("NEXT"); expect("on to the open step", L.cx_step == 1); screen("coax_open");
@@ -863,6 +953,9 @@ int main(int argc, char **argv) {
   printf("   1 m jumper: Z0 %.2f, VF %.3f\n", L.cx_z0, 2 * l_cx_len_m() / (299792458.0 * L.cx.delay));
   expect("1 m jumper: Z0 within 5% of 50", fabsf(L.cx_z0 - 50) < 2.5f);
   cab_z0 = 50; attached = PART_ANTENNA; keyl("MENU");
+#else
+  attached = PART_ANTENNA; long_push();
+#endif
   printf("6. Menu, About, easter egg\n");
   { // UP/DOWN keys page through a list; the jog moves one row
     __typeof__(L) saved = L;
@@ -1188,9 +1281,11 @@ int main(int argc, char **argv) {
     WAYOUT("HF Overview",            l_hf_open(),                                          "MENU", L.view == LV_MENU && L.sel == LM_HF);
     l_hf_open(); L.dirty = true; l_render(); expect("HF Overview: the key that opens the band in Antenna Check reads CHECK", sim_keys[3] && !strcmp(sim_keys[3], "CHECK"));
     WAYOUT("Cable Check",            l_go(LV_CABLE, 0),                                    "MENU", L.view == LV_MENU && L.sel == LM_CABLE);
+#ifndef DT_LITE_SMITH
     WAYOUT("Coax Test, length step", (L.cx_step = 0, l_go(LV_COAX, 0)),                    "MENU", L.view == LV_MENU && L.sel == LM_COAX);
     WAYOUT("Coax Test, open step",   (L.cx_step = 1, l_go(LV_COAX, 0)),                    "BACK", L.view == LV_COAX && L.cx_step == 0);
     WAYOUT("Coax Test, result",      (L.cx_step = 3, l_go(LV_COAX, 0)),                    "MENU", L.view == LV_MENU && L.sel == LM_COAX);
+#endif
     WAYOUT("Calibrate",              l_go(LV_CAL_SETUP, 0),                                "MENU", L.view == LV_MENU && L.sel == LM_CAL);
     WAYOUT("Calibration step",       (L.cal_warn = 0, L.cal_step = 0, l_go(LV_CAL_STEP, 0)), "BACK", L.view == LV_CAL_SETUP);
     WAYOUT("Calibrated",             l_go(LV_CAL_DONE, 0),                                 "MENU", L.view == LV_MENU);
@@ -1206,15 +1301,17 @@ int main(int argc, char **argv) {
     WAYOUT("S21 Through",            l_go(LV_S21, 0),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
     WAYOUT("Custom Sweep",           l_go(LV_CUSTOM, 0),                                   "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
     WAYOUT("RF Tools",               l_go(LV_TOOLS, 0),                                    "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
-    WAYOUT("Quick Ref",              l_go(LV_REF, 0),                                      "BACK", L.view == LV_SETTINGS && L.sel == SX(LM_QREF));
+    WAYOUT("SD Card (RF Lab)",       l_sd_open(LV_TOOLS),                                  "MENU", L.view == LV_TOOLS && L.sel == LT_SD);
+    WAYOUT("SD Card (Settings)",     l_sd_open(LV_SETTINGS),                               "MENU", L.view == LV_SETTINGS && L.sel == SX(LM_SD));
     WAYOUT("Coax Loss Table",        l_go(LV_CABLE_LOSS, 0),                               "BACK", L.view == LV_CABLE);
     WAYOUT("L-Match Calc",           l_match_open(LV_TOOLS, 14200000, 25, -30),            "BACK", L.view == LV_TOOLS);
     WAYOUT("Signal Gen",             l_siggen_open(),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS && (sweep_mode & SWEEP_ENABLE));
-    WAYOUT("LCR Meter",              l_go(LV_LCR, 0),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
-    WAYOUT("TDR Fault Graph",        l_go(LV_TDR, 0),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
 #endif
 #undef WAYOUT
-    L.cx_step = 0; l_go(LV_MENU, 0);
+#ifndef DT_LITE_SMITH
+    L.cx_step = 0;
+#endif
+    l_go(LV_MENU, 0);
   }
 #ifdef DT_LITE_SMITH
   printf("12. Extended Charts Pro features (S21, Custom Sweep, L-Match, VHF/UHF Scan, Coax Loss, Custom VF, Quick Ref)\n");
@@ -1289,12 +1386,8 @@ int main(int argc, char **argv) {
     tap(120, 114); keyl("PRESET"); expect("PRESET restores coax preset", L.view == LV_CABLE && !l_vf_on());
     slot_used[1] = prev_vu;
     attached = PART_ANTENNA;
-    // Quick Reference Card under Settings (with Dipole / 1/4-Wave Cut Lengths)
-    l_open_band(5);
-    l_go(LV_SETTINGS, SX(LM_QREF)); push(); expect("Quick Ref open", L.view == LV_REF); screen("quick_ref");
-    keyl("BACK"); expect("BACK returns to Settings", L.view == LV_SETTINGS && L.sel == SX(LM_QREF));
-    // 13. NorthernStudios DipStick V2 Big RF Instruments (Signal Gen, LCR/SRF, TDR Fault Graph, Xtal Analyzer)
-    printf("13. Big RF Instruments (CW Signal Gen, LCR/SRF, TDR Fault Graph, Xtal Analyzer)\n");
+    // 13. CW Signal Generator + Sweep Freshness + Keypad Safety
+    printf("13. RF Instruments (CW Signal Gen, Sweep Freshness, Keypad Bounds)\n");
     // CW Signal Generator (verifies CLK2 audio codec clock stays alive & TX OFF on keypad!)
     sim_clk2_alive = 1;
     l_siggen_open(); expect("Signal Gen starts safely with TX OFF & CLK2 alive", L.view == LV_SIGGEN && !L.sg_on && !sim_sg_on && sim_clk2_alive);
@@ -1311,28 +1404,13 @@ int main(int argc, char **argv) {
     dt_sweep_fresh = true; l_band_step(1); dt_ui_draw(REDRAW_PLOT);
     expect("17m waits for fresh sweep (no stale 20m data)", dt_band == 6 && !L.have);
     loop_once(); expect("17m fresh sweep analysed", L.have);
-    // LCR / SRF Meter (simulated 1.2 uH inductor with ~14.18 MHz SRF)
-    attached = PART_LCR; l_open_band(5); l_go(LV_LCR, 0); L.marker = 25; loop_once();
-    expect("LCR / SRF open on 20m", L.view == LV_LCR && L.have);
-    screen("lcr_meter");
-    live_check("lcr meter");
-    keyl("SRF"); loop_once();
-    expect("SRF key jumps marker to self-resonance near 14.18 MHz", fabsf((float)getFrequency(L.marker) - 14.18e6f) < 60000.0f);
-    // TDR Visual Cable Fault Graph (simulated 50 ft RG-58 open coax + 1x alias-free check)
-    attached = PART_CABLE; cab_len = 15.39; cab_vf = 0.66; cab_k = 0.173; cab_end = 1;
-    l_set_coax(0); L.tdr_zoom = 2; l_go(LV_TDR, 0);
-    keyl("MEASURE"); expect("TDR finds ~50 ft open coax reflection peak", L.tdr_ok && fabsf(l_tdr_pk_m * 3.28084f - 50.5f) < 6.0f);
-    screen("tdr_fault");
-    // Verify 1x zoom with NOTHING connected has zero 1100 ft alias peak!
-    attached = PART_OPEN; L.tdr_zoom = 0; l_tdr_measure();
-    expect("TDR 1x open port has no false end-of-span alias peak", L.tdr_ok && l_tdr_pk_mag < 0.15f);
     // Verify LV_KEYPAD OOB touch y = 281 is safely ignored
     l_kp_open(LKP_TUNE); tap(120, 281);
     expect("keypad OOB y=281 ignored safely", L.view == LV_KEYPAD && L.kp[0] == 0);
     keyl("BACK");
     attached = PART_ANTENNA; sim_s21_mode = 0;
     // 14. v2.4.0 Complete Mega-Release Verification
-    printf("14. v2.4.0 Mega-Release (Upstream 0.18, N-El PVC Ant Designer, Choke, Delta/EDelay, Stub, TDR Pol, Sweep Avg)\n");
+    printf("14. v2.4.0 Mega-Release (Upstream 0.18, N-El PVC Ant Designer, Delta/EDelay, Stub, Sweep Avg)\n");
     // 14a. Upstream 0.18: ADS-B/23cm covers 23cm (1240-1300 MHz), OPEN==SHORT refusal (no IGNORE), Tune NO CAL, Check jog TARGET
     expect("ADS-B/23cm cal range covers 940-1300 MHz", l_cal_ranges[3].lo == 940000000U && l_cal_ranges[3].hi == 1300000000U);
     {
@@ -1383,21 +1461,6 @@ int main(int argc, char **argv) {
     keyl("STUB"); expect("STUB key switches L-Match to Coax Stub tab", L.match_stub == 1);
     screen("match_stub");
     keyl("L-NET"); expect("L-NET returns to L-Match tab", L.match_stub == 0);
-    // TDR Open (+G) vs Short (-G) polarity & multi-peak jump
-    attached = PART_CABLE; cab_len = 15.39; cab_vf = 0.66; cab_k = 0.173; cab_end = 1;
-    l_set_coax(0); L.tdr_zoom = 2; l_go(LV_TDR, 0); keyl("MEASURE");
-    expect("TDR open coax shows positive (+G) polarity", L.tdr_ok && l_tdr[L.marker] > 20);
-    cab_end = -1; keyl("MEASURE");
-    expect("TDR shorted coax shows negative (-G) polarity", L.tdr_ok && l_tdr[L.marker] < -20);
-    tap(95, 268); expect("TDR PEAK pill jumps cleanly", L.marker >= 3 && L.marker < L_TDR_N);
-    attached = PART_ANTENNA;
-    // Common-Mode Choke Check (LV_CHOKE)
-    sim_s21_mode = 0; l_open_band(5); l_go(LV_CHOKE, 0); loop_once();
-    keyl("THRU"); sim_s21_mode = 3; loop_once();
-    expect("Choke Check measures ~28 dB / >2 kOhm (PASS)", L.view == LV_CHOKE && -l_s21_db(50) > 25.0f);
-    screen("choke_check");
-    live_check("choke check");
-    sim_s21_mode = 0;
     // Dynamic N-Element (2..10) Tape-Measure / PVC Antenna Designer + Build-Test-Tune Loop
     L.des_freq = 146000000U; L.des_type = 0; L.des_n = 3; L.des_mat = 0; L.des_cm = 0; L.des_top = 0;
     l_go(LV_ANT_DESIGN, 0); loop_once();
@@ -1483,11 +1546,6 @@ int main(int argc, char **argv) {
     l_open_band(5); l_go(LV_SMITH, 0); loop_once();
     tap(100, 56); expect("Tap Smith hero Z row opens L-Match", L.view == LV_MATCH && L.match_from == LV_SMITH);
     keyl("BACK"); expect("BACK from L-Match returns to Smith", L.view == LV_SMITH);
-    // 15e. LCR SER <-> PAR toggle on hero tap
-    attached = PART_LCR; l_open_band(5); l_go(LV_LCR, 0); L.marker = 25; loop_once();
-    tap(120, 40); loop_once(); expect("LCR hero tap toggles PAR mode", L.lcr_par == 1);
-    tap(120, 40); loop_once(); expect("LCR hero tap restores SER mode", L.lcr_par == 0);
-    attached = PART_ANTENNA;
     // 15f. USB NanoVNA-Saver live screen update + instant touch resume
     l_open_band(5); l_go(LV_CHART, 0); loop_once();
     sweep_mode &= ~SWEEP_ENABLE;
@@ -1497,7 +1555,45 @@ int main(int argc, char **argv) {
     expect("PC scan updates LCD live even while local sweep paused", L.have && !dt_sweep_fresh);
     tap(120, 150);
     expect("Touching screen after PC scan resumes local sweeps", (sweep_mode & SWEEP_ENABLE) != 0);
-    expect("Single-source DT_LITE_VERSION matches v2.5.0", !strcmp(DT_LITE_VERSION, "v2.5.0 - NanoVNA-H"));
+    // 16. microSD Card Storage + First-Time Auto-Setup + S1P / S2P / BMP Saving (Rev 3.6/3.7)
+    printf("16. microSD Card Storage & First-Time Auto-Setup\n");
+    // 16a. No SD card inserted
+    sim_sd_reset(0); l_sd_probe(false);
+    expect("No SD card reports LSD_NONE", L.sd_state == LSD_NONE);
+    // 16b. First-time automatic setup on a fresh FAT32 32GB microSD card
+    sim_sd_reset(1);
+    l_open_band(5); l_go(LV_SMITH, 0); loop_once();
+    l_sd_open(LV_TOOLS); loop_once();
+    expect("Fresh FAT32 card auto-sets up /NANOVNA/README.TXT", L.sd_state == LSD_SETUP_OK && sim_sd_dir && sim_sd_find("NANOVNA/README.TXT") >= 0);
+    screen("sd_setup_ok");
+    // 16c. Save S1P, S2P, and portrait 240x320 BMP (captures last Smith Chart screen!)
+    tap(120, 112); loop_once();
+    { int fi = sim_sd_find("NANOVNA/S1P_001.S1P");
+      expect("SAVE S1P writes valid Touchstone v1.1 file", fi >= 0 && sim_sd_files[fi].len > 1500 && strstr((char *)sim_sd_files[fi].data, "# Hz S RI R 50") != NULL); }
+    tap(120, 152); loop_once();
+    { int fi = sim_sd_find("NANOVNA/S2P_002.S2P");
+      expect("SAVE S2P auto-numbers to S2P_002.S2P", fi >= 0 && sim_sd_files[fi].len > 3000 && strstr((char *)sim_sd_files[fi].data, " 0 0 0 0\r\n") != NULL); }
+    tap(120, 192); loop_once();
+    { int fi = sim_sd_find("NANOVNA/SCR_003.BMP");
+      expect("SAVE BMP writes valid 240x320 16bpp portrait BMP", fi >= 0 && sim_sd_files[fi].len == (66 + 240 * 320 * 2) && sim_sd_files[fi].data[0] == 'B' && sim_sd_files[fi].data[1] == 'M');
+      if (fi >= 0) { FILE *bf = fopen("out_lite/sd_captured.bmp", "wb"); if (bf) { fwrite(sim_sd_files[fi].data, 1, sim_sd_files[fi].len, bf); fclose(bf); } } }
+    screen("sd_saved");
+    // 16d. Second visit to already-setup card sees LSD_READY without re-creating README
+    l_sd_probe(false);
+    expect("Already-setup card mounts directly as LSD_READY", L.sd_state == LSD_READY);
+    // 16e. Raw / exFAT 64GB card prompts safe 2-tap FORMAT -> CONFIRM -> FAT32 + auto-setup
+    sim_sd_reset(2); l_sd_probe(false); loop_once();
+    expect("Raw/exFAT 64GB card reports LSD_NO_FS safely without wiping", L.sd_state == LSD_NO_FS && sim_sd_mkfs_cnt == 0);
+    screen("sd_needs_fmt");
+    keyl("FORMAT"); expect("First FORMAT tap arms confirmation", L.sd_fmt_armed == 1 && sim_sd_mkfs_cnt == 0);
+    keyl("CONFIRM"); loop_once();
+    expect("Second tap runs f_mkfs FAT32 + creates /NANOVNA/README.TXT", L.sd_state == LSD_SETUP_OK && sim_sd_mkfs_cnt == 1 && sim_sd_find("NANOVNA/README.TXT") >= 0);
+    keyl("MENU"); expect("MENU returns cleanly from SD Card to RF Lab", L.view == LV_TOOLS && L.sel == LT_SD);
+    // Verify SD Card also opens from Settings and returns to Settings
+    l_go(LV_SETTINGS, SX(LM_SD)); push(); expect("Settings -> SD Card opens LV_SD", L.view == LV_SD && L.sd_from == LV_SETTINGS);
+    keyl("MENU"); expect("MENU returns to Settings -> SD Card", L.view == LV_SETTINGS && L.sel == SX(LM_SD));
+    sim_sd_reset(0);
+    expect("Single-source DT_LITE_VERSION matches v2.6.0-rc.1", !strcmp(DT_LITE_VERSION, "v2.6.0-rc.1 - NanoVNA-H"));
     l_open_band(5); l_go(LV_MENU, 0);
   }
 #endif

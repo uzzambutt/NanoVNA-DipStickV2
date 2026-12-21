@@ -96,12 +96,15 @@ jobs:
 
           > **Hardware Warning:** Built exclusively for the **2.8" NanoVNA-H (\`STM32F072\`, 128 KB flash)**. Do **not** flash onto a NanoVNA-H4, F V2, or V2_2. Existing calibrations stored at \`0x08018000\` are preserved (do not perform a full-chip erase).
 
-          ### What's New in ${TAG} — Smooth Anti-Aliased UI, Visual Antenna Designer, Live PC Scan & RF Precision Release
-          - **Fixed NanoVNA-Saver / PC Live Scan Screen Freeze:** The LCD now redraws live during PC \`cmd_scan\` sweeps instead of freezing, USB TX enforces a \`500 ms\` write timeout, and local sweeps resume automatically on USB disconnect or any touch/jog input (with a live \`USB\` title-bar badge and a WebUSB disconnect listener in \`docs/index.html\`).
-          - **Restored Smooth 2-Bit Anti-Aliased Fonts & Uniform \`N\`-Logo:** Restored silky-smooth 2-bit (4-level) anti-aliased **Atkinson Hyperlegible** typography across all screens—including smooth \`2×\` bilinear anti-aliased hero numerals—and fixed the native \`16×16\` / \`32×32\` folded-ribbon **\`N\`** logo for uniform same-hue rendering with zero discolored center line across all 5 themes (\`PAPER\`, \`FLIPPER\`, \`CARBON\`, \`MONO\`, \`GREEN\`).
-          - **Upgraded Visual Antenna Designer & 6th Template (\`RF Lab → Ant Designer\`):** Added a framed per-template antenna icon badge, rich labeled blueprints (coax, feedpoint, hairpin, balun, radials, \`49:1\` unun), crisp \`8×8\` part icons in the cut/drill table, a new 6th template (**\`EFHW 49:1\`** with \`1/2λ\` wire, \`0.05λ\` counterpoise, \`FT240-43 2T:14T\` unun & \`100 pF\` comp cap), and a 1-tap **4-step beginner Build & Wiring Guide** (\`GUIDE\` / \`CUTS\` toggle or tap blueprint).
-          - **New RF Lab & Measurement Capabilities (10-Tool RF Lab):** Added **S21 Group Delay (\`GD\`)** mode with wrap-free phase differentiation (\`THRU 0 ns\`), **LCR Series/Parallel (\`SER\` / \`PAR\`)** equivalent-circuit toggle, **signed \`±500 ns\` & 1-tap \`AUTO OPEN\` Port Extension (\`DLY\`)** for fixture/pigtail de-embedding, and **1-tap Tap-to-Match** directly from the SWR, Smith, R+jX, and LogMag hero strip. *(Removed Crystal Analyzer / XTAL from RF Lab to maintain generous STM32F072 Flash headroom for smooth 2-bit AA fonts and the visual Antenna Designer.)*
-          - **Critical RF Math, DSP & Hardware Reliability Fixes:** Fixed Coax Stub-Match Pozar \`z_L\` normalization, clamped HF wire Moxon \`C\`-gap, fixed single-ended Antenna Check trim + \`<10 mm\` decimal formatting + \`uint32\` overflow, unified \`75 Ω\` + Port Extension SWR consistency across all screens, hardened NaN-immune DSP gamma, added I2C timeout recovery, eliminated Si5351 CW Signal Gen LO spurs, fixed \`main.c\` tick wraparound / \`cal_interpolate\` OOB / mutex & \`WFI\` safety, added dirty-checked \`config_save()\`, and added an LCD SPI busy guard + fast small-fill.
+          ### What's New in ${TAG} — microSD Card Storage (Rev 3.6/3.7) & Crisp SDF Hero SWR Font
+          - **microSD Card Storage + First-Time Automatic Setup (\`RF Lab → SD Card\` & \`Settings → SD Card\`):** Built for **NanoVNA-H Rev 3.6 / 3.7** boards with a microSD slot. Automatically detects inserted cards at boot (and on hot-insert), reads real card capacity via CSD \`CMD9\` (\`8 GB\` / \`32 GB\` / \`64 GB\`), auto-creates \`/NANOVNA/\` + \`README.TXT\` on first sight, and verifies write health (\`AUTO SETUP OK\`).
+          - **Safe On-Device FAT32 Auto-Format:** Brand-new unformatted or exFAT \`64 GB+\` SDXC cards are detected safely as \`NEEDS FAT32\` without wiping data; a 2-tap **\`FORMAT → CONFIRM\`** formats standard FAT32 (\`f_mkfs\`) and sets up \`/NANOVNA/\` directly on the NanoVNA.
+          - **1-Tap Auto-Numbered Saves (\`/NANOVNA/\`, never overwrites):**
+            - **\`SAVE S1P\`:** Standard Touchstone v1.1 1-port sweep (\`S1P_001.S1P\`).
+            - **\`SAVE S2P\`:** Standard Touchstone v1.1 2-port sweep (\`S2P_002.S2P\`).
+            - **\`SAVE BMP\`:** Redraws your last viewed measurement screen (Smith, Tune, SWR, Ant Designer, S21, etc.) and saves a lossless right-side-up \`240×320\` 16-bit RGB565 portrait screenshot (\`SCR_003.BMP\`).
+          - **Razor-Sharp SDF 2× Hero SWR Numerals:** Replaced the blurry 4-tap bilinear upscaler in \`l_text()\` with a centered \`9-3-3-1\` SDF-sharpened 2× scaler—eliminating fuzzy grey halos on Tune Mode, Antenna Check, and Cable Check hero numbers while keeping silky 1-px anti-aliasing on curves and saving Flash.
+          - **Streamlined 7-Tool RF Lab (Zero Scrolling, Full UI Polish Intact):** Removed 5 redundant tools (**Coax Test**, **TDR Fault**, **Quick Ref**, **Choke Check**, **LCR / SRF**) to fit full FatFs + \`f_mkfs\` + SD UI inside STM32F072's 96 KB Flash limit while preserving 100% of the smooth 2-bit AA fonts, all 5 themes, uniform \`N\` logo, **Visual 6-Antenna Designer**, **S21 Through (BW/Q + Group Delay)**, **L-Match + Coax Stub**, **LogMag S11**, **Custom Sweep**, and **CW Signal Gen**.
 
           ### Firmware Build Details
           - **Files:** \`NanoVNA-NS.bin\` (identical copy also attached as \`H.bin\`)
@@ -109,7 +112,7 @@ jobs:
           - **SHA-256:** \`${SHA}\`
 
           ### How to Flash
-          - **Browser (Zero Install):** Open the included WebUSB STM32F072 DFU Flasher (\`docs/index.html\`) in Chrome or Edge.
+          - **Browser (Zero Install):** Download \`NanoVNA-NS.bin\` from the assets below and open the WebUSB STM32F072 DFU Flasher (\`docs/index.html\`) in Chrome or Edge using **Choose Local .bin File**.
           - **Command Line (\`dfu-util\`):**
             \`\`\`bash
             # 1. Optional backup (128 KB including calibrations)
@@ -122,6 +125,10 @@ jobs:
           ### Credits & License
           Released under **GPLv3**. Built on [HamRadioDude/NanoVNA-DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) and [DiSlord/NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) (based on edy555's NanoVNA). Maintained by **NorthernStudios** ([@uzzambutt](https://github.com/uzzambutt)).
           EOF
+          PRE_FLAG="--prerelease=false"
+          if [[ "$TAG" == *-* ]]; then
+            PRE_FLAG="--prerelease"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               NanoVNA-NS.bin \
@@ -130,6 +137,7 @@ jobs:
               --clobber
             gh release edit "$TAG" \
               --draft=false \
+              "$PRE_FLAG" \
               --title "NanoVNA-NS (${TAG})" \
               --notes-file release_notes.md
           else
@@ -137,6 +145,7 @@ jobs:
               NanoVNA-NS.bin \
               H.bin \
               NanoVNA-NS.bin.sha256 \
+              "$PRE_FLAG" \
               --title "NanoVNA-NS (${TAG})" \
               --notes-file release_notes.md
           fi

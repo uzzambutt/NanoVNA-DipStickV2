@@ -34,16 +34,13 @@
 #endif
 #include <math.h>
 
+#ifndef DT_LITE_SMITH
 // Enable [flags], support:
 // ' ' Prepends a space for positive signed-numeric types. positive = ' ', negative = '-'. This flag is ignored if the + flag exists.
 #define CHPRINTF_USE_SPACE_FLAG
-// for %q format use uint32_t or uint64_t
-//#define CHPRINTF_FREQUENCY_SIZE_64
-// allow use int64_t values for %D %U %O %X or %ld %lu %lo %lx type
-//#define CHPRINTF_USE_INT_64
-
 // Force putting trailing zeros on float value (for %0.f format)
 #define CHPRINTF_FORCE_TRAILING_ZEROS
+#endif
 
 // Maximum digits for values 11.11 + 1 for float, int64 need 21 digit (use MAX_FILLER * 2 + 1)
 #define MAX_FILLER             11
@@ -311,12 +308,17 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
     // '0' When the 'width' option is specified, prepends zeros for numeric types. (The default prepends spaces.)
     // 'j' Then add 'j' before '+' or '-', need for complex values.
     while (true){
+#ifndef DT_LITE_SMITH
       if (*fmt == '-')
         state|=LEFT_ALIGN;
       else if (*fmt == '+')
+#else
+      if (*fmt == '+')
+#endif
         state|=POSITIVE;
       else if (*fmt == '0')
         state|=PAD_ZERO;
+#ifndef DT_LITE_SMITH
       else if (*fmt == 'j')
         state|=COMPLEX;
 #ifdef CHPRINTF_USE_SPACE_FLAG
@@ -325,6 +327,7 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
 #endif
       else if (*fmt == 'b')
         state|=SHORT_FLOAT;
+#endif
       else
         break;
       fmt++;
@@ -335,8 +338,10 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
       c = *fmt++;
       if (c >= '0' && c <= '9')
         c -= '0';
+#ifndef DT_LITE_SMITH
       else if (c == '*')
         c = va_arg(ap, int);
+#endif
       else
         break;
       width = width * 10 + c;
@@ -348,8 +353,10 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
         c = *fmt++;
         if (c >= '0' && c <= '9')
           c -= '0';
+#ifndef DT_LITE_SMITH
         else if (c == '*')
           c = va_arg(ap, int);
+#endif
         else
           break;
         precision = precision * 10 + c;
@@ -403,8 +410,10 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
       else if (state & PLUS_SPACE)
         *p++ = ' ';
 #endif
+#ifndef DT_LITE_SMITH
       if (state & COMPLEX)
         *p++ = 'j';
+#endif
       p = long_to_string_with_divisor(p, value.l, 10, 0);
       break;
 #ifndef __DT_LITE__
@@ -436,9 +445,11 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
       else if (state & PLUS_SPACE)
         *p++ = ' ';
 #endif
+#ifndef DT_LITE_SMITH
       if (state & COMPLEX)
         *p++ = 'j';
-      if (vna_isinff(value.f)) {
+#endif
+      if (vna_isinff(value.f) || value.f != value.f) {
         *p++ = S_INFINITY[0]; *p++ = ' ';
         break;
       }
@@ -461,17 +472,21 @@ int chvprintf(BaseSequentialStream *chp, const char *fmt, va_list ap) {
 #endif
       break;
 #endif
+#if !defined(DT_LITE_SMITH) || defined(DT_DEBUG)
     case 'X':
     case 'x':
       c = 16;
       goto unsigned_common;
+#endif
     case 'U':
     case 'u':
       c = 10;
       goto unsigned_common;
+#ifndef DT_LITE_SMITH
     case 'O':
     case 'o':
       c = 8;
+#endif
 unsigned_common:
 #ifdef CHPRINTF_USE_INT_64
       if (state & IS_LONG)
@@ -493,7 +508,9 @@ unsigned_common:
       filler = (state&PAD_ZERO) ? '0' : ' ';
     // if left align, put sign digit, and fill
     // [{sign}ffffffXXXXXXXXXXXX]
+#ifndef DT_LITE_SMITH
     if (!(state&LEFT_ALIGN)) {
+#endif
       // Put '+' or '-' or ' ' first if need
       if ((state&(NEGATIVE|POSITIVE|PLUS_SPACE)) && (state&PAD_ZERO)) {
         streamPut(chp, (uint8_t)*s++);
@@ -505,18 +522,22 @@ unsigned_common:
         n++;
         width--;
       }
+#ifndef DT_LITE_SMITH
     }
+#endif
     // put data
     while (s < p) {
       streamPut(chp, (uint8_t)*s++);
       n++;
     }
+#ifndef DT_LITE_SMITH
     // Put filler from right (if need)
     while (width) {
       streamPut(chp, (uint8_t)filler);
       n++;
       width--;
     }
+#endif
   }
 }
 
@@ -639,8 +660,7 @@ static msg_t put(void *ip, uint8_t b) {
 
 static const struct printStreamVMT vmt = {NULL, NULL, put, NULL};
 // Simple print in buffer function
-int plot_printf(char *str, int size, const char *fmt, ...) {
-  va_list ap;
+int plot_vprintf(char *str, int size, const char *fmt, va_list ap) {
   printStream ps;
   int retval;
   if (size <= 0) return 0;
@@ -649,12 +669,17 @@ int plot_printf(char *str, int size, const char *fmt, ...) {
   ps.buffer = (uint8_t *)str;
   ps.size   = size;
   // Performing the print operation using the common code.
-  va_start(ap, fmt);
   retval = chvprintf((BaseSequentialStream *)(void *)&ps, fmt, ap);
-  va_end(ap);
   *(ps.buffer)=0;
   if (retval > size-1) retval = size-1;
   // Return number of bytes that would have been written.
+  return retval;
+}
+int plot_printf(char *str, int size, const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  int retval = plot_vprintf(str, size, fmt, ap);
+  va_end(ap);
   return retval;
 }
 

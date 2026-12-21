@@ -58,6 +58,10 @@ int config_save(void) {
   config.magic = CONFIG_MAGIC;
   config.checksum = checksum(&config, sizeof config - sizeof config.checksum);
 
+  // Skip erasing flash when config is unchanged (protects 10k-cycle STM32F072 endurance!)
+  if (memcmp((const void *)SAVE_CONFIG_ADDR, &config, sizeof(config_t)) == 0)
+    return 0;
+
   // write to flash
   flash_program_half_word_buffer((uint16_t*)SAVE_CONFIG_ADDR, (uint16_t*)&config, sizeof(config_t));
   return 0;

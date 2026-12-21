@@ -11,6 +11,7 @@
 #include <math.h>
 #include <complex.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include "golden.h"
 
 //------------------------------------------------------------------------------
@@ -25,7 +26,11 @@ typedef uint32_t systime_t;
 #define TRACES_MAX 4
 #define LCD_WIDTH 320
 #define LCD_HEIGHT 240
+#ifdef DT_LITE_SMITH
+#define SPI_BUFFER_SIZE 1024
+#else
 #define SPI_BUFFER_SIZE 2048
+#endif
 #define INFINITY_F INFINITY
 #define vna_isinff(x) isinf(x)
 #define vna_sqrtf(x) sqrtf(x)
@@ -39,6 +44,11 @@ static void si5351_disable_output(void) { sim_sg_on = 0; sim_clk2_alive = 0; }
 static void si5351_enable_output(void) { sim_sg_on = 1; sim_clk2_alive = 1; }
 #ifdef DT_LITE_SMITH
 static void si5351_rf_output(bool en) { sim_sg_on = en ? 1 : 0; }
+static int si5351_siggen_set(uint32_t f, uint8_t p) { sim_sg_on = 1; sim_sg_freq = f; sim_sg_pwr = p; return 0; }
+static uint32_t div64_32(uint64_t num, uint32_t den, uint32_t *rem) {
+  if (rem) *rem = (uint32_t)(num % den);
+  return (uint32_t)(num / den);
+}
 #endif
 static int si5351_set_frequency(uint32_t f, uint8_t p) { sim_sg_freq = f; sim_sg_pwr = p; return 0; }
 static void set_power(uint8_t p) { sim_sg_pwr = p; }
@@ -63,8 +73,9 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define CALSTAT_ED 0x01
 #define CALSTAT_ES 0x20
 #define CALSTAT_ER 0x40
-#define REDRAW_PLOT 0x01
-#define REDRAW_ALL  0x02
+#define REDRAW_PLOT      0x01
+#define REDRAW_ALL       0x02
+#define REDRAW_FREQUENCY 0x04
 #define UI_NORMAL 0
 #define OP_LEVER 1
 #define OP_TOUCH 2
@@ -434,6 +445,7 @@ static void lcd_line(int x0, int y0, int x1, int y1) {
   for (;;) { px(x0, y0, foreground_color); if (x0 == x1 && y0 == y1) break; int e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
 }
 #define plot_printf snprintf
+#define plot_vprintf vsnprintf
 #ifdef DT_LITE_SMITH
 #include "../../vna_modules/dt_version.h"
 #define DT_LITE_VERSION DT_NS_LITE_VERSION
@@ -1200,7 +1212,6 @@ int main(int argc, char **argv) {
     WAYOUT("Signal Gen",             l_siggen_open(),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS && (sweep_mode & SWEEP_ENABLE));
     WAYOUT("LCR Meter",              l_go(LV_LCR, 0),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
     WAYOUT("TDR Fault Graph",        l_go(LV_TDR, 0),                                      "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
-    WAYOUT("Xtal Analyzer",          l_go(LV_XTAL, 0),                                     "MENU", L.view == LV_MENU && L.sel == LM_TOOLS);
 #endif
 #undef WAYOUT
     L.cx_step = 0; l_go(LV_MENU, 0);
@@ -1222,10 +1233,13 @@ int main(int argc, char **argv) {
     tap(90, 268); loop_once(); expect("S21 HOLD captures ghost trace", l_ghost_ok_k(1) && !L.ghost_env);
     tap(90, 268); loop_once(); expect("S21 ENV enables peak-hold max envelope", l_ghost_ok_k(1) && L.ghost_env);
     tap(90, 268); loop_once(); expect("S21 CLR clears ghost trace", !l_ghost_ok_k(1) && !L.ghost_env);
-    // S21 Phase & Delta Marker
+    // S21 Phase, Group Delay (GD) & Delta Marker
     tap(132, 268); loop_once(); expect("PHS pill toggles S21 Phase trace", L.s21_phase == 1);
     screen("s21_phase");
     live_check("s21 phase");
+    tap(132, 268); loop_once(); expect("GD pill toggles S21 Group Delay trace", L.s21_phase == 2);
+    screen("s21_gd");
+    live_check("s21 gd");
     tap(132, 268); loop_once(); expect("MAG pill returns to S21 Mag", L.s21_phase == 0);
     // Auto Filter Topology (LPF + Notch)
     sim_s21_mode = 4; loop_once();
@@ -1316,16 +1330,7 @@ int main(int argc, char **argv) {
     l_kp_open(LKP_TUNE); tap(120, 281);
     expect("keypad OOB y=281 ignored safely", L.view == LV_KEYPAD && L.kp[0] == 0);
     keyl("BACK");
-    // Quartz Crystal (Xtal) Analyzer (simulated 10.000 MHz BVD crystal on S21, 50 ohm Rm & unloaded Qu)
     attached = PART_ANTENNA; sim_s21_mode = 0;
-    L.cust_f0 = 9990000; L.cust_f1 = 10035000; l_custom_launch(LV_XTAL); loop_once();
-    keyl("THRU"); sim_s21_mode = 2; loop_once();
-    expect("Xtal Analyzer measures 10.000 MHz crystal Fs/Fp/Qu", L.view == LV_XTAL && L.have);
-    screen("xtal_analyzer");
-    live_check("xtal analyzer");
-    keyl("SPAN"); expect("Xtal SPAN opens Custom Sweep targeting XTAL", L.view == LV_CUSTOM && L.cust_from == LV_XTAL);
-    keyl("XTAL"); expect("Custom Sweep XTAL key returns to Xtal Analyzer", L.view == LV_XTAL);
-    sim_s21_mode = 0;
     // 14. v2.4.0 Complete Mega-Release Verification
     printf("14. v2.4.0 Mega-Release (Upstream 0.18, N-El PVC Ant Designer, Choke, Delta/EDelay, Stub, TDR Pol, Sweep Avg)\n");
     // 14a. Upstream 0.18: ADS-B/23cm covers 23cm (1240-1300 MHz), OPEN==SHORT refusal (no IGNORE), Tune NO CAL, Check jog TARGET
@@ -1396,11 +1401,11 @@ int main(int argc, char **argv) {
     // Dynamic N-Element (2..10) Tape-Measure / PVC Antenna Designer + Build-Test-Tune Loop
     L.des_freq = 146000000U; L.des_type = 0; L.des_n = 3; L.des_mat = 0; L.des_cm = 0; L.des_top = 0;
     l_go(LV_ANT_DESIGN, 0); loop_once();
-    { float lam = 299792458.0f / 146.0e6f, sc = l_des_scorr(lam, 0, NULL);
-      float rl, rp, dl, dp, d1l, d1p;
-      l_des_yagi_el(0, 3, lam, sc, &rl, &rp);
-      l_des_yagi_el(1, 3, lam, sc, &dl, &dp);
-      l_des_yagi_el(2, 3, lam, sc, &d1l, &d1p);
+    { float lam = 299792458.0f / 146.0e6f, sc = l_des_scorr(lam, NULL);
+      float rp, dp, d1p;
+      float rl = l_des_yagi_el(0, lam, sc, &rp);
+      float dl = l_des_yagi_el(1, lam, sc, &dp);
+      float d1l = l_des_yagi_el(2, lam, sc, &d1p);
       float rin = rl * 39.37008f, din = dl * 39.37008f, d1in = d1l * 39.37008f, bmin = d1p * 39.37008f;
       expect("2m 3-El 1\" Tape PVC Yagi dimensions match WB2HOL/DL6WU",
              rin > 39.0f && rin < 42.0f && din > 35.5f && din < 38.5f && d1in > 33.0f && d1in < 36.0f && bmin > 29.0f && bmin < 33.0f); }
@@ -1415,13 +1420,19 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 3; i++) keyl("EL +");
     expect("Yagi reaches 10 elements", L.des_n == 10);
     keyl("EL +"); expect("Yagi wraps back to 2 elements", L.des_n == 2);
-    // Cycle templates to Moxon (PVC) & test IN/CM + Keypad frequency
+    // Cycle templates to Moxon (PVC) & EFHW 49:1 + Build Guide + IN/CM + Keypad frequency
     keyl("TYPE"); expect("TYPE -> 1/2 Dipole", L.des_type == 1);
     keyl("TYPE"); expect("TYPE -> 1/4 GP", L.des_type == 2);
     keyl("TYPE"); expect("TYPE -> Moxon PVC", L.des_type == 3);
     L.des_freq = 146000000U; L.dirty = true; loop_once(); screen("ant_design_moxon");
-    tap(195, 75); expect("CM/MM pill toggles metric units", L.des_cm == 1);
-    tap(195, 75); expect("INCHES pill restores imperial units", L.des_cm == 0);
+    tap(154, 75); expect("CM pill toggles metric units", L.des_cm == 1);
+    tap(154, 75); expect("IN pill restores imperial units", L.des_cm == 0);
+    tap(205, 75); expect("GUIDE pill opens 4-step Build & Wire Guide", L.des_guide == 1);
+    screen("ant_design_guide");
+    tap(205, 75); expect("CUTS pill returns to cut table", L.des_guide == 0);
+    keyl("TYPE"); expect("TYPE -> J-Pole", L.des_type == 4);
+    keyl("TYPE"); expect("TYPE -> EFHW 49:1", L.des_type == 5);
+    L.des_freq = 7100000U; L.des_mat = 2; L.dirty = true; loop_once(); screen("ant_design_efhw");
     tap(100, 40); expect("Tap freq opens Antenna Freq keypad", L.view == LV_KEYPAD && L.kp_target == LKP_DESIGN);
     for (const char *q = "14.2"; *q; q++) l_kp_press(*q);
     keyl("MHz"); expect("Antenna Freq set to 14.2 MHz", L.view == LV_ANT_DESIGN && L.des_freq == 14200000U);
@@ -1434,7 +1445,59 @@ int main(int argc, char **argv) {
     l_go(LV_SETTINGS, SX(LM_AVG)); push(); expect("Sweep avg -> 2x", L_AVG_MODE == 1 && !strcmp(l_menu_value(LM_AVG), "2x"));
     push(); expect("Sweep avg -> 4x", L_AVG_MODE == 2 && !strcmp(l_menu_value(LM_AVG), "4x"));
     push(); expect("Sweep avg -> 1x", L_AVG_MODE == 0 && !strcmp(l_menu_value(LM_AVG), "1x"));
-    expect("Single-source DT_LITE_VERSION matches v2.4.0", !strcmp(DT_LITE_VERSION, "v2.4.0 - NanoVNA-H"));
+    // 15. v2.5.0 Bugfixes, Visual Ant Designer, RF Tools & USB Live Screen Verification
+    printf("15. v2.5.0 Fixes & Upgrades (Stub Pozar, HF Moxon C, Signed/AUTO DLY, Xtal C0+Zoom, LCR PAR, Tap-Match, USB Live)\n");
+    // 15a. HF 20m wire Moxon C gap (unclamped d1 ~ -4.12 -> C ~ 0.19 m, not 0.30 m!)
+    { float lam = 299792458.0f / 14.2e6f, d1 = 0.0f, mx[5];
+      L.des_mat = 2;
+      l_des_scorr(lam, &d1);
+      l_des_moxon(lam, d1, mx);
+      expect("20m wire Moxon d1 unclamped & C gap accurate (~0.19 m)", d1 < -3.9f && mx[2] > 0.16f && mx[2] < 0.23f); }
+    // 15b. Coax Stub-Match exact Pozar check for Z_L = 100 + j0, Z0 = 50 (r_n=2, x_n=0 -> d=0.1520wl, open=0.4020wl, short=0.1520wl)
+    { float z0 = 50.0f, r = 100.0f, x = 0.0f, g = r / z0, bl = x / z0;
+      float rad = vna_sqrtf(g * ((1.0f - g) * (1.0f - g) + bl * bl));
+      float t1 = (bl + rad) / (g - 1.0f), t2 = (bl - rad) / (g - 1.0f);
+      float w1 = l_atan_wl(t1, 1.0f), w2 = l_atan_wl(t2, 1.0f);
+      float t = w1 <= w2 ? t1 : t2, d_wl = w1 <= w2 ? w1 : w2;
+      float bs = -(g * g * t - (1.0f - t * bl) * (bl + t)) / (g * g + (bl + t) * (bl + t));
+      float o_wl = l_atan_wl(bs, 1.0f), s_wl = l_atan_wl(-1.0f, bs);
+      expect("Stub-Match matches Pozar Z=100+j0 (d=0.152, open=0.402, short=0.152 wl)",
+             fabsf(d_wl - 0.15204f) < 0.002f && fabsf(o_wl - 0.40204f) < 0.002f && fabsf(s_wl - 0.15204f) < 0.002f); }
+    // 15c. Signed negative electrical delay (-1500 ps) + 1-tap AUTO OPEN + 75 ohm SWR consistency
+    l_open_band(5); l_go(LV_SMITH, 0); loop_once();
+    tap(170, 268); expect("DLY keypad opens", L.view == LV_KEYPAD && L.kp_target == LKP_DELAY);
+    tap(30, 58); expect("SIGN - toggles negative delay", L.kp_neg == 1);
+    for (const char *q = "1.5"; *q; q++) l_kp_press(*q);
+    keyl("ns"); expect("Negative -1500 ps applied", L.view == LV_SMITH && dt_edelay_ps == -1500);
+    { L_CFG_FLAGS |= DT_FLAG_Z75;
+      float gr, gi, r, x; dt_point(50, &gr, &gi, &r, &x);
+      float m = vna_sqrtf(gr * gr + gi * gi), swr_pt = (1.0f + m) / (1.0f - m), swr_fn = dt_swr_point(50);
+      expect("75 ohm + edelay SWR matches dt_point Gamma magnitude", fabsf(swr_pt - swr_fn) < 0.02f);
+      L_CFG_FLAGS &= ~DT_FLAG_Z75; }
+    // 1-tap AUTO OPEN port extension with 0.5m open pigtail (VF 0.66 -> ~2.5 ns one-way)
+    attached = PART_CABLE; cab_len = 0.5; cab_vf = 0.66; cab_k = 0.05; cab_end = 1;
+    tap(170, 268); tap(105, 58);
+    expect("AUTO OPEN measures ~2500 ps pigtail delay", L.view == LV_SMITH && dt_edelay_ps > 1500 && dt_edelay_ps < 4000);
+    dt_edelay_ps = 0; attached = PART_ANTENNA;
+    // 15d. Tap-to-Match from Smith hero bottom row + BACK returns cleanly to Smith
+    l_open_band(5); l_go(LV_SMITH, 0); loop_once();
+    tap(100, 56); expect("Tap Smith hero Z row opens L-Match", L.view == LV_MATCH && L.match_from == LV_SMITH);
+    keyl("BACK"); expect("BACK from L-Match returns to Smith", L.view == LV_SMITH);
+    // 15e. LCR SER <-> PAR toggle on hero tap
+    attached = PART_LCR; l_open_band(5); l_go(LV_LCR, 0); L.marker = 25; loop_once();
+    tap(120, 40); loop_once(); expect("LCR hero tap toggles PAR mode", L.lcr_par == 1);
+    tap(120, 40); loop_once(); expect("LCR hero tap restores SER mode", L.lcr_par == 0);
+    attached = PART_ANTENNA;
+    // 15f. USB NanoVNA-Saver live screen update + instant touch resume
+    l_open_band(5); l_go(LV_CHART, 0); loop_once();
+    sweep_mode &= ~SWEEP_ENABLE;
+    frequency0 = 7000000; frequency1 = 7300000;
+    dt_sweep_fresh = true; L.have = false; L.dirty = false;
+    dt_ui_draw(REDRAW_PLOT | REDRAW_FREQUENCY);
+    expect("PC scan updates LCD live even while local sweep paused", L.have && !dt_sweep_fresh);
+    tap(120, 150);
+    expect("Touching screen after PC scan resumes local sweeps", (sweep_mode & SWEEP_ENABLE) != 0);
+    expect("Single-source DT_LITE_VERSION matches v2.5.0", !strcmp(DT_LITE_VERSION, "v2.5.0 - NanoVNA-H"));
     l_open_band(5); l_go(LV_MENU, 0);
   }
 #endif

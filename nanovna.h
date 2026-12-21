@@ -1372,7 +1372,13 @@ typedef uint16_t pixel_t;
 #endif
 
 // Define size of screen buffer in pixel_t (need for cell w * h * count)
+#ifdef DT_LITE_SMITH
+// No cell renderer, FatFs, or transform_domain in SMITH=1: 1024 px (2048 B) fits
+// 32x32 l_ns_logo (2048 B) and 320x2 cmd_capture (1920 B), freeing 2 KB RAM!
+#define SPI_BUFFER_SIZE             1024
+#else
 #define SPI_BUFFER_SIZE             (CELLWIDTH * CELLHEIGHT * DISPLAY_CELL_BUFFER_COUNT)
+#endif
 
 #ifndef SPI_BUFFER_SIZE
 #error "Define LCD pixel format"
@@ -1491,6 +1497,7 @@ typedef struct {
 void lcd_init(void);
 #ifdef DT_LITE_SMITH
 void sd_card_to_spi_mode(void);
+uint32_t div64_32(uint64_t num, uint32_t den, uint32_t *rem);
 #endif
 void lcd_bulk(int x, int y, int w, int h);
 void lcd_fill(int x, int y, int w, int h);
@@ -1657,12 +1664,14 @@ void ui_message_box(const char *header, const char *text, uint32_t delay);
 #define OP_LEVER      0x01
 #define OP_TOUCH      0x02
 #define OP_CONSOLE    0x04
-extern uint8_t operation_requested;
+extern volatile uint8_t operation_requested;
 
 #define TOUCH_THRESHOLD 2000
 /*
  * misclinous
  */
+#include <stdarg.h>
+int plot_vprintf(char *str, int, const char *fmt, va_list ap);
 int plot_printf(char *str, int, const char *fmt, ...);
 #ifdef __DT_LITE__
 // Pass float bits as uint32_t to chvprintf on Cortex-M0 (avoids float->double->float libgcc helpers)

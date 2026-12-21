@@ -224,21 +224,15 @@ static int dt_itu_table(void) {
 }
 #endif
 
-freq_t dt_band_lo(int b) {
+static freq_t dt_band_edge(int b, bool hi) {
   if (b < 0 || b >= DT_BAND_COUNT) return 0;
   for (unsigned i = 0; i < sizeof dt_edge_ov / sizeof dt_edge_ov[0]; i++)
     if (dt_edge_ov[i].band == (uint8_t)b && dt_edge_ov[i].region == (uint8_t)dt_itu)
-      return dt_edge_ov[i].lo;
-  return dt_bands[b].lo;
+      return hi ? dt_edge_ov[i].hi : dt_edge_ov[i].lo;
+  return hi ? dt_bands[b].hi : dt_bands[b].lo;
 }
-
-freq_t dt_band_hi(int b) {
-  if (b < 0 || b >= DT_BAND_COUNT) return 0;
-  for (unsigned i = 0; i < sizeof dt_edge_ov / sizeof dt_edge_ov[0]; i++)
-    if (dt_edge_ov[i].band == (uint8_t)b && dt_edge_ov[i].region == (uint8_t)dt_itu)
-      return dt_edge_ov[i].hi;
-  return dt_bands[b].hi;
-}
+freq_t dt_band_lo(int b) { return dt_band_edge(b, false); }
+freq_t dt_band_hi(int b) { return dt_band_edge(b, true); }
 
 freq_t dt_band_center(int b) {
   freq_t lo = dt_band_lo(b), hi = dt_band_hi(b);
@@ -318,7 +312,24 @@ static struct {
 //------------------------------------------------------------------------------
 // Analysis of the current sweep
 //------------------------------------------------------------------------------
+#ifdef DT_LITE_SMITH
+int32_t dt_edelay_ps = 0;
+static void dt_apply_edelay(freq_t f, float v[2]) {
+  if (!dt_edelay_ps) return;
+  // Rotate Gamma by e^(+j 4 pi f tau) to de-embed a one-way signed pigtail/cable delay (ps)
+  float s, c, w = 2.0f * (float)f * ((float)dt_edelay_ps * 1e-12f);
+  vna_sincosf(w, &s, &c);
+  float nr = v[0] * c - v[1] * s, ni = v[1] * c + v[0] * s;
+  v[0] = nr; v[1] = ni;
+}
+static void dt_gamma_at(int i, float v[2]) {
+  v[0] = measured[0][i][0]; v[1] = measured[0][i][1];
+  dt_apply_edelay(getFrequency(i), v);
+}
+static float dt_swr_at(int i) { float v[2]; dt_gamma_at(i, v); return swr(i, v); }
+#else
 static float dt_swr_at(int i) { return swr(i, measured[0][i]); }
+#endif
 
 // Frequency where SWR crosses 'level' between points i (inside) and j (outside)
 static freq_t dt_cross(int i, int j, float level) {
@@ -347,8 +358,12 @@ static void prepare_dt_analyzer(uint8_t type, uint8_t update_mask) {
     return;
   }
   if (smax - smin < DT_FLAT_DELTA) dt.flags |= DT_FLAT;
+#ifdef DT_LITE_SMITH
+  { float v[2]; dt_gamma_at(imin, v); dt.r = resistance(imin, v); dt.x = reactance(imin, v); }
+#else
   dt.r = resistance(imin, measured[0][imin]);
   dt.x = reactance(imin, measured[0][imin]);
+#endif
   dt.f_dip = getFrequency(imin);
   if (imin == 0)          dt.flags |= DT_DIP_BELOW;
   else if (imin == n - 1) dt.flags |= DT_DIP_ABOVE;
@@ -394,6 +409,9 @@ void dt_analyze(dt_result_t *out) {
 //------------------------------------------------------------------------------
 float dt_port_z(void) { return (DT_CFG_FLAGS_RAW & DT_FLAG_Z75) ? 75.0f : 50.0f; }
 
+#ifdef DT_LITE_SMITH
+__attribute__((noinline))
+#endif
 static void dt_rereference(const float *v, float *o) {
   float z = dt_port_z();
   if (z == 50.0f) { o[0] = v[0]; o[1] = v[1]; return; }
@@ -408,20 +426,16 @@ static void dt_rereference(const float *v, float *o) {
 }
 
 #ifdef DT_LITE_SMITH
-int32_t dt_edelay_ps = 0;
+__attribute__((noinline))
 #endif
 void dt_point(int i, float *gr, float *gi, float *r, float *x) {
   if (i < 0) i = 0;
   if (i >= sweep_points) i = sweep_points - 1;
-  float v[2] = { measured[0][i][0], measured[0][i][1] };
 #ifdef DT_LITE_SMITH
-  if (dt_edelay_ps) {
-    // Rotate Gamma by e^(+j 4 pi f tau) to de-embed a one-way pigtail/cable delay (ps)
-    float s, c, w = 2.0f * (float)getFrequency(i) * ((float)dt_edelay_ps * 1e-12f);
-    vna_sincosf(w, &s, &c);
-    float nr = v[0] * c - v[1] * s, ni = v[1] * c + v[0] * s;
-    v[0] = nr; v[1] = ni;
-  }
+  float v[2];
+  dt_gamma_at(i, v);
+#else
+  const float *v = measured[0][i];
 #endif
   float g[2];
   dt_rereference(v, g);
@@ -432,9 +446,16 @@ void dt_point(int i, float *gr, float *gi, float *r, float *x) {
 void dt_at_freq(freq_t f, float *s, float *r, float *x) {
   int i = 0;
   if (frequency1 > frequency0 && sweep_points >= 2 && f > frequency0)
+#ifdef DT_LITE_SMITH
+    i = f >= frequency1 ? sweep_points - 1
+                        : (int)div64_32((uint64_t)(f - frequency0) * (sweep_points - 1) + (frequency1 - frequency0) / 2, frequency1 - frequency0, NULL);
+  float v[2];
+  dt_gamma_at(i, v);
+#else
     i = f >= frequency1 ? sweep_points - 1
                         : (int)(((uint64_t)(f - frequency0) * (sweep_points - 1) + (frequency1 - frequency0) / 2) / (frequency1 - frequency0));
   const float *v = measured[0][i];
+#endif
   *s = swr(i, v); *r = resistance(i, v); *x = reactance(i, v);
 }
 
@@ -448,13 +469,20 @@ float dt_swr_at_freq(freq_t f) {
   if (frequency1 <= frequency0 || sweep_points < 2) return dt_swr_point(0);
   if (f <= frequency0) return dt_swr_point(0);
   if (f >= frequency1) return dt_swr_point(sweep_points - 1);
+#ifdef DT_LITE_SMITH
+  return dt_swr_point((int)div64_32((uint64_t)(f - frequency0) * (sweep_points - 1), frequency1 - frequency0, NULL));
+#else
   return dt_swr_point((int)((uint64_t)(f - frequency0) * (sweep_points - 1) / (frequency1 - frequency0)));
+#endif
 }
 
 //------------------------------------------------------------------------------
 // Band selection
 //------------------------------------------------------------------------------
 void dt_enter(void) {
+#ifdef DT_LITE_SMITH
+  dt.flags = 0;
+#else
   // One SWR trace on S11, other traces off
   set_trace_type(0, TRC_SWR, 0);
   for (int t = 1; t < TRACES_MAX; t++)
@@ -462,6 +490,7 @@ void dt_enter(void) {
   if (!trace[0].enabled) set_trace_enable(0, true);
   dt.flags = 0;
   plot_set_measure_mode(MEASURE_DT_ANALYZER);
+#endif
 }
 
 // Where a calibration came from, best first: made on this unit, restored from the card at the
@@ -504,7 +533,11 @@ static float dt_wrap(float a) {
 static float dt_loss_at(freq_t f) {
   int n = sweep_points, i = 0;
   if (frequency1 > frequency0 && f > frequency0)
+#ifdef DT_LITE_SMITH
+    i = f >= frequency1 ? n - 1 : (int)div64_32((uint64_t)(f - frequency0) * (n - 1), frequency1 - frequency0, NULL);
+#else
     i = f >= frequency1 ? n - 1 : (int)((uint64_t)(f - frequency0) * (n - 1) / (frequency1 - frequency0));
+#endif
   float m = 0; int k = 0;                            // average a few points: steadier
   for (int j = i - 2; j <= i + 2; j++) if (j >= 0 && j < n) {
 #ifdef DT_LITE_SMITH
@@ -631,6 +664,9 @@ static void dt_g2z(float gr, float gi, float *zr, float *zi) {
   *zi = 50.0f * (gi * dr + nr * gi) / d;
 }
 
+#ifdef DT_LITE_SMITH
+__attribute__((noinline, used))
+#endif
 float dt_coaxtest_z0(dt_cable_t *c) {
   c->flags = 0;
 #ifdef DT_LITE_SMITH
@@ -696,6 +732,9 @@ void dt_tune_read(float *s, float *r, float *x) {
   int n = sweep_points;
   for (int i = 0; i < n; i++) { g[0] += measured[0][i][0]; g[1] += measured[0][i][1]; }
   g[0] /= n; g[1] /= n;
+#ifdef DT_LITE_SMITH
+  dt_apply_edelay(getFrequency(0), g);
+#endif
   *s = swr(0, g); *r = resistance(0, g); *x = reactance(0, g);
 }
 
@@ -801,6 +840,7 @@ int dt_cal_repair(void) {
   for (int k = 0; k < 3; k++) {                      // directivity, source match, tracking
     float (*x)[2] = current_props._cal_data[k];
     for (int i = 0; i < n; i++) {
+      if (i < 2 || i >= n - 2) { DT_BAD_SET(i, 0); continue; }  // keep coax-pigtail endpoints intact
       float re[7], im[7];
       int lo = i - 3 < 0 ? 0 : i - 3, hi = i + 4 > n ? n : i + 4, m = 0;
       for (int j = lo; j < hi; j++, m++) { re[m] = x[j][0]; im[m] = x[j][1]; }

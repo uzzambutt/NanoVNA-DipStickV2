@@ -171,16 +171,23 @@ CSRC = $(STARTUPSRC) \
        $(PLATFORMSRC) \
        $(BOARDSRC) \
        $(STREAMSSRC) \
-       FatFs/ff.c \
-       FatFs/ffunicode.c \
-       fonts/numfont16x22.c \
-       fonts/Font5x7.c \
-       fonts/Font6x10.c \
-       fonts/Font7x11b.c \
-       fonts/Font11x14.c \
        usbcfg.c \
        main.c common.c si5351.c tlv320aic3204.c dsp.c plot.c ui.c lcd.c data_storage.c hardware.c vna_math.c \
-       vna_modules/dt_gfx.c vna_modules/dt_fonts.c vna_modules/dt_screens.c
+       vna_modules/dt_fonts.c
+
+ifeq ($(SMITH),1)
+CSRC += vna_modules/dt_qr.c
+else
+CSRC += FatFs/ff.c \
+        FatFs/ffunicode.c \
+        fonts/numfont16x22.c \
+        fonts/Font5x7.c \
+        fonts/Font6x10.c \
+        fonts/Font7x11b.c \
+        fonts/Font11x14.c \
+        vna_modules/dt_gfx.c \
+        vna_modules/dt_screens.c
+endif
 
 # C++ sources that can be compiled in ARM or THUMB mode depending on the global
 # setting.
@@ -278,7 +285,7 @@ ifeq ($(SMITH),1)
  ifneq ($(DT_NS_VER),)
   UDEFS+= -DDT_NS_VERSION=\"$(DT_NS_VER)\"
  endif
- USE_OPT := $(subst -Os,-Oz,$(USE_OPT)) -fno-jump-tables -flto-partition=one
+ USE_OPT := $(subst -Os,-Oz,$(USE_OPT)) -fno-jump-tables -flto-partition=one -fno-inline-functions-called-once
  USE_LDOPT+= --sort-section=alignment
 endif
 #Enable if use RTC and need auto select source LSE or LSI

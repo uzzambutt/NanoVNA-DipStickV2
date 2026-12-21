@@ -79,6 +79,7 @@ void si5351_disable_output(void);
 void si5351_enable_output(void);
 #ifdef DT_LITE_SMITH
 void si5351_rf_output(bool enable);
+void si5351_siggen_set(uint32_t freq, uint8_t pwr);
 #endif
 
 void si5351_set_frequency_offset(int32_t offset);

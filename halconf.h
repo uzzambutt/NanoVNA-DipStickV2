@@ -336,8 +336,8 @@
 #define SERIAL_USB_TX_BUFFERS_NUMBER   2
 #endif
 
-// USB Send timeout
-//#define USB_WRITE_TIMEOUT                    MS2ST(100)   // 100ms
+// USB Send timeout (prevents a closed/stalled PC COM port from freezing the UI thread)
+#define USB_WRITE_TIMEOUT                    MS2ST(500)
 //#define USB_READ_TIMEOUT                     MS2ST(100)   // 100ms
 
 //#define STM32_USB_USE_FAST_COPY   TRUE

@@ -14,7 +14,7 @@ Exits non-zero if a call is wrong.
 """
 import re, shlex, subprocess, sys
 
-PRINTF = re.compile(r'\b(plot_printf|shell_printf|chprintf|chsnprintf|lcd_printf|vna_snprintf|snprintf)\s*\(')
+PRINTF = re.compile(r'\b(plot_printf|l_pf|shell_printf|chprintf|chsnprintf|lcd_printf|vna_snprintf|snprintf)\s*\(')
 CONV = re.compile(r'%[-+ #0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:l|ll|h|hh)?([a-zA-Z%])')
 
 def compile_lines():

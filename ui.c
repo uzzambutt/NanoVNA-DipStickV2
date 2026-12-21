@@ -26,7 +26,9 @@
 #include "si5351.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
+#ifndef DT_LITE_SMITH
 #pragma GCC optimize ("Os")
+#endif
 
 // Hardware UI buttons/touch data / functions
 #define NO_EVENT                    0
@@ -63,7 +65,7 @@ static uint8_t touch_status_flag = 0;
 static uint8_t last_touch_status = EVT_TOUCH_NONE;
 static int16_t last_touch_x;
 static int16_t last_touch_y;
-uint8_t operation_requested = OP_NONE;
+volatile uint8_t operation_requested = OP_NONE;
 
 //==============================================
 #ifndef __DT_ONLY__
@@ -621,10 +623,10 @@ static void touch_position(int *x, int *y) {
     return;
   }
 #endif
-  int tx, ty;
-  tx = (LCD_WIDTH - 1 - 2 * CALIBRATION_OFFSET)*(last_touch_x - config._touch_cal[0]) / (config._touch_cal[2] - config._touch_cal[0]) + CALIBRATION_OFFSET;
+  int tx, ty, dx = config._touch_cal[2] - config._touch_cal[0], dy = config._touch_cal[3] - config._touch_cal[1];
+  tx = dx ? (LCD_WIDTH - 1 - 2 * CALIBRATION_OFFSET)*(last_touch_x - config._touch_cal[0]) / dx + CALIBRATION_OFFSET : LCD_WIDTH / 2;
   if (tx<0) tx = 0; else if (tx>=LCD_WIDTH ) tx = LCD_WIDTH -1;
-  ty = (LCD_HEIGHT- 1 - 2 * CALIBRATION_OFFSET)*(last_touch_y - config._touch_cal[1]) / (config._touch_cal[3] - config._touch_cal[1]) + CALIBRATION_OFFSET;
+  ty = dy ? (LCD_HEIGHT- 1 - 2 * CALIBRATION_OFFSET)*(last_touch_y - config._touch_cal[1]) / dy + CALIBRATION_OFFSET : LCD_HEIGHT / 2;
   if (ty<0) ty = 0; else if (ty>=LCD_HEIGHT) ty = LCD_HEIGHT-1;
 #ifdef __FLIP_DISPLAY__
   if (VNA_MODE(VNA_MODE_FLIP_DISPLAY)) {
@@ -3849,7 +3851,9 @@ void ui_process(void) {
 #ifdef __DT_ONLY__
   dt_ui_input();
   touch_start_watchdog();
-  operation_requested = OP_NONE;
+  osalSysLock();
+  operation_requested &= (uint8_t)~(OP_LEVER | OP_TOUCH | OP_CONSOLE);
+  osalSysUnlock();
   return;
 #endif
 //if (ui_mode >= UI_END) return; // for safe

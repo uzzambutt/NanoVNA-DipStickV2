@@ -23,7 +23,9 @@
 #include "hal.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
+#ifndef DT_LITE_SMITH
 #pragma GCC optimize ("Os")
+#endif
 
 // Use macro, std isdigit more big
 #define _isdigit(c) (c >= '0' && c <= '9')
@@ -63,11 +65,35 @@ calculate:
   while (1) {
     c = *p++ - '0';
     // c = to_upper(*p) - 'A' + 10
-    if (c >= 'A' - '0') c = (c&(~0x20)) - ('A' - '0') + 10;
+    if (c >= 10) {
+      if (c < 'A' - '0') return value;
+      c = (c & (~0x20)) - ('A' - '0') + 10;
+    }
     if (c >= radix) return value;
     value = value * radix + c;
   }
 }
+
+#ifdef DT_LITE_SMITH
+// Compact 64/32 -> 32 restoring division (eliminates 504 B libgcc __udivmoddi4 on Cortex-M0)
+uint32_t div64_32(uint64_t num, uint32_t den, uint32_t *rem) {
+  uint32_t hi = (uint32_t)(num >> 32), lo = (uint32_t)num;
+  if (hi == 0) {
+    if (rem) *rem = lo % den;
+    return lo / den;
+  }
+  uint32_t q = 0;
+  for (int i = 0; i < 32; i++) {
+    uint32_t c = hi >> 31;
+    hi = (hi << 1) | (lo >> 31);
+    lo <<= 1;
+    q <<= 1;
+    if (c || hi >= den) { hi -= den; q |= 1; }
+  }
+  if (rem) *rem = hi;
+  return q;
+}
+#endif
 
 float my_atof(const char *p) {
   int neg = false;

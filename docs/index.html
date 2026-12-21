@@ -214,6 +214,17 @@
     updateButtons();
   }
 
+  if (navigator.usb) {
+    navigator.usb.addEventListener('disconnect', ev => {
+      if (dev && ev.device === dev) {
+        dev = null;
+        setPill('devStatus', 'Disconnected', 'err');
+        log('NanoVNA-H disconnected.');
+        updateButtons();
+      }
+    });
+  }
+
   $('btnConnect').addEventListener('click', async () => {
     try {
       if (dev) { try { await dev.close(); } catch (_) {} dev = null; }

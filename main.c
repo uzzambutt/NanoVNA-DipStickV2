@@ -148,13 +148,14 @@ float measured[2][SWEEP_POINTS_MAX][2];
 // Version text, displayed in Config->Version menu, also send by info command
 const char *info_about[]={
   "Board: " BOARD_NAME,
+#if defined(__DT_LITE__) && defined(DT_LITE_SMITH)
+  "NanoVNA-NS " DT_LITE_VERSION " (GPLv3)",
+  "github.com/uzzambutt/NanoVNA-DipStickV2",
+#else
   "2019-2024 Copyright @DiSlord (based on @edy555 source)",
   "Licensed under GPL.",
   "  https://github.com/DiSlord/NanoVNA-D",
-#if defined(__DT_LITE__) && defined(DT_LITE_SMITH)
-  "NanoVNA-NS " DT_LITE_VERSION " by NorthernStudios" VNA_SHELL_NEWLINE_STR
-  "  https://github.com/uzzambutt/NanoVNA-DipStickV2",
-#elif defined(__DT_LITE__)
+#if defined(__DT_LITE__)
   "Dude Tested edition: DipStick " DT_LITE_VERSION VNA_SHELL_NEWLINE_STR
   "  Support DipStick: https://buymeacoffee.com/hamradiodude",
 #elif defined(__DT_ANALYZER__)
@@ -165,6 +166,7 @@ const char *info_about[]={
   "Donate support (NanoVNA-D, DiSlord):",
 //  "  https://paypal.me/DiSlord",
   "  WebMoney: Z313822869119",
+#endif
   "Version: " VERSION " ["\
   "p:"define_to_STR(SWEEP_POINTS_MAX)", "\
   "IF:"define_to_STR(FREQUENCY_IF_K)"k, "\
@@ -173,9 +175,11 @@ const char *info_about[]={
   "]",  "Build Time: " __DATE__ " - " __TIME__,
 //  "Kernel: " CH_KERNEL_VERSION,
 //  "Compiler: " PORT_COMPILER_NAME,
+#ifndef DT_LITE_SMITH
   "Architecture: " PORT_ARCHITECTURE_NAME " Core Variant: " PORT_CORE_VARIANT_NAME,
 //  "Port Info: " PORT_INFO,
   "Platform: " PLATFORM_NAME,
+#endif
   0 // sentinel
 };
 
@@ -290,7 +294,7 @@ static THD_FUNCTION(Thread1, arg)
     if (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE)) {
       completed = sweep(true, mask);
       sweep_mode&=~SWEEP_ONCE;
-    } else {
+    } else if (!shell_function && !operation_requested) {
       __WFI();
     }
 #ifdef __DT_UI__
@@ -298,11 +302,14 @@ static THD_FUNCTION(Thread1, arg)
     // update_frequencies() clears it again and the DT screens wait for the next sweep
     if (completed) dt_sweep_fresh = true;
 #endif
-    // Run Shell command in sweep thread
+    // Run Shell command in sweep thread (proper S/I-class lock + reschedule prevents USB hang)
     while (shell_function) {
       shell_function(shell_nargs - 1, &shell_args[1]);
+      osalSysLock();
       shell_function = 0;
       osalThreadDequeueNextI(&shell_thread, MSG_OK);
+      chSchRescheduleS();
+      osalSysUnlock();
     }
     // Process UI inputs
     sweep_mode|= SWEEP_UI_MODE;
@@ -568,10 +575,17 @@ int serial_shell_printf(const char *fmt, ...)
 }
 #endif
 
+#ifdef DT_LITE_SMITH
+static volatile bool usb_paused;
+#endif
+
 VNA_SHELL_FUNCTION(cmd_pause)
 {
   (void)argc;
   (void)argv;
+#ifdef DT_LITE_SMITH
+  usb_paused = true;
+#endif
   pause_sweep();
 }
 
@@ -579,7 +593,9 @@ VNA_SHELL_FUNCTION(cmd_resume)
 {
   (void)argc;
   (void)argv;
-
+#ifdef DT_LITE_SMITH
+  usb_paused = false;
+#endif
   // restore frequencies array and cal
   update_frequencies();
   resume_sweep();
@@ -592,13 +608,21 @@ VNA_SHELL_FUNCTION(cmd_reset)
 #ifdef __DFU_SOFTWARE_MODE__
   if (argc == 1) {
     if (get_str_index(argv[0], "dfu") == 0) {
+#ifdef DT_LITE_SMITH
+      shell_printf("dfu" VNA_SHELL_NEWLINE_STR);
+#else
       shell_printf("Performing reset to DFU mode" VNA_SHELL_NEWLINE_STR);
+#endif
       ui_enter_dfu();
       return;
     }
   }
 #endif
+#ifdef DT_LITE_SMITH
+  shell_printf("reset" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("Performing reset" VNA_SHELL_NEWLINE_STR);
+#endif
   NVIC_SystemReset();
 }
 
@@ -692,10 +716,17 @@ VNA_SHELL_FUNCTION(cmd_offset)
 VNA_SHELL_FUNCTION(cmd_freq)
 {
   if (argc != 1) {
+#ifdef DT_LITE_SMITH
+    shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
     shell_printf("usage: freq {frequency(Hz)}" VNA_SHELL_NEWLINE_STR);
+#endif
     return;
   }
   uint32_t freq = my_atoui(argv[0]);
+#ifdef DT_LITE_SMITH
+  usb_paused = true;
+#endif
   pause_sweep();
   set_frequency(freq);
   return;
@@ -828,7 +859,11 @@ VNA_SHELL_FUNCTION(cmd_data)
     shell_printf("%f %f" VNA_SHELL_NEWLINE_STR, ARG_F(array[i][0]), ARG_F(array[i][1]));
   return;
 usage:
+#ifdef DT_LITE_SMITH
+  shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("usage: data [array]" VNA_SHELL_NEWLINE_STR);
+#endif
 }
 
 #ifdef __CAPTURE_RLE8__
@@ -957,6 +992,7 @@ config_t config = {
 
 properties_t current_props;
 
+#ifndef DT_LITE_SMITH
 // NanoVNA Default settings
 static const trace_t def_trace[TRACES_MAX] = {//enable, type, channel, smith format, scale, refpos
   { TRUE, TRC_LOGMAG, 0,   MS_RX, 10.0, NGRIDY-1 },
@@ -989,6 +1025,7 @@ static const marker_t def_markers[MARKERS_MAX] = {
   {FALSE, 0, 80*SWEEP_POINTS_MAX/100-1, 0 },
 #endif
 };
+#endif
 
 // Load propeties default settings
 static void load_default_properties(void) {
@@ -1002,10 +1039,12 @@ static void load_default_properties(void) {
   current_props._cal_frequency1   = 900000000;    // calibration end   = 900MHz
   current_props._cal_sweep_points = POINTS_COUNT_DEFAULT; // Set calibration default points count
   current_props._cal_status       = 0;
+#ifndef DT_LITE_SMITH
 //=============================================
   memcpy(current_props._trace, def_trace, sizeof(def_trace));
   memcpy(current_props._markers, def_markers, sizeof(def_markers));
 //=============================================
+#endif
   current_props._electrical_delay[0] = 0.0f;
   current_props._electrical_delay[1] = 0.0f;
   current_props._var_delay       = 0.0f;
@@ -1138,7 +1177,7 @@ __attribute__((optimize("O2")))
 void i2s_lld_serve_rx_interrupt(uint32_t flags) {
 //if ((flags & (STM32_DMA_ISR_TCIF|STM32_DMA_ISR_HTIF)) == 0) return;
   uint16_t wait = wait_count;
-  if (wait == 0 || chVTGetSystemTimeX() < ready_time) return;
+  if (wait == 0 || (int32_t)(chVTGetSystemTimeX() - ready_time) < 0) return;
   uint16_t count = AUDIO_BUFFER_LEN;
   audio_sample_t *p = (flags & STM32_DMA_ISR_TCIF) ? rx_buffer + AUDIO_BUFFER_LEN : rx_buffer; // Full or Half transfer complete
   if (wait >= config._bandwidth+2)      // At this moment in buffer exist noise data, reset and wait next clean buffer
@@ -1171,23 +1210,12 @@ extern uint16_t timings[16];
 #define SWEEP_APPLY_CALIBRATION     (1<< 5)
 #define SWEEP_USE_INTERPOLATION     (1<< 6)
 #define SWEEP_USE_RENORMALIZATION   (1<< 7)
-
-static uint16_t get_sweep_mask(void){
-  uint16_t ch_mask = 0;
-#if 0
-  // Sweep only used channels (FIXME strange bug in 400-500M on switch channels if only 1 Trace)
-  int t;
-  for (t = 0; t < TRACES_MAX; t++) {
-    if (!trace[t].enabled)
-      continue;
-    if ((trace[t].channel&1) == 0) ch_mask|= SWEEP_CH0_MEASURE;
-    else/*if (trace[t].channel == 1)*/ ch_mask|= SWEEP_CH1_MEASURE;
-  }
-#else
-  // sweep 2 channels in any case
-  ch_mask|= SWEEP_CH0_MEASURE|SWEEP_CH1_MEASURE;
+#ifdef DT_LITE_SMITH
+#define SWEEP_USE_AVG               (1<< 8)
 #endif
 
+static uint16_t get_sweep_mask(void){
+  uint16_t ch_mask = SWEEP_CH0_MEASURE|SWEEP_CH1_MEASURE;
 #ifdef __VNA_MEASURE_MODULE__
   // For measure calculations need data
   ch_mask|= plot_get_measure_channels();
@@ -1198,12 +1226,17 @@ static uint16_t get_sweep_mask(void){
 #endif
   if (cal_status & CALSTAT_APPLY)        ch_mask|= SWEEP_APPLY_CALIBRATION;
   if (cal_status & CALSTAT_INTERPOLATED) ch_mask|= SWEEP_USE_INTERPOLATION;
+#ifdef DT_LITE_SMITH
+  if (L_AVG_MODE)                        ch_mask|= SWEEP_USE_AVG;
+#else
   if (electrical_delayS11)               ch_mask|= SWEEP_APPLY_EDELAY_S11;
   if (electrical_delayS21)               ch_mask|= SWEEP_APPLY_EDELAY_S21;
   if (s21_offset)                        ch_mask|= SWEEP_APPLY_S21_OFFSET;
+#endif
   return ch_mask;
 }
 
+#ifndef DT_LITE_SMITH
 DT_HOT static void applyEDelay(float w, float data[2]) {
   float s, c;
   float real = data[0];
@@ -1217,24 +1250,38 @@ static void applyOffset(float data[2], float offset){
   data[0]*= offset;
   data[1]*= offset;
 }
+#endif
 
 #ifdef __VNA_Z_RENORMALIZATION__
 #include "vna_modules/vna_renorm.c"
 #endif
 
 #ifdef DT_LITE_SMITH
-__attribute__((noinline)) static void sweep_sample_avg(int ch, int d0, float out[2]) {
-  int navg = 1 << (L_AVG_MODE > 2 ? 2 : L_AVG_MODE);
+// Coherent 1x/2x/4x sample averaging: on a == 0 overlaps cal_interpolate() with settling delay,
+// and on a > 0 accumulates cleanly without wasting a full I2S buffer discard!
+__attribute__((noinline)) static void sweep_sample_avg(int ch, int d0, int navg,
+                                                       int interp_idx, freq_t freq,
+                                                       float (*c_data)[2], float out[2]) {
   float s0 = 0.0f, s1 = 0.0f;
   tlv320aic3204_select(ch);
   for (int a = 0; a < navg; a++) {
-    DSP_START(a == 0 ? d0 : 0);
+    if (a == 0) {
+      DSP_START(d0);
+      if (c_data) cal_interpolate(interp_idx, freq, c_data);
+    } else {
+      reset_dsp_accumerator();
+      ready_time = chVTGetSystemTimeX();
+      wait_count = config._bandwidth + 1;
+    }
     DSP_WAIT;
     (*sample_func)(out);
     s0 += out[0]; s1 += out[1];
   }
-  out[0] = s0 / (float)navg;
-  out[1] = s1 / (float)navg;
+  if (navg > 1) {
+    float inv = 1.0f / (float)navg;
+    out[0] = s0 * inv;
+    out[1] = s1 * inv;
+  }
 }
 #endif
 // main loop for measurement
@@ -1248,7 +1295,11 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   // Blink LED while scanning
   palClearPad(GPIOC, GPIOC_LED);
   int delay = 0;
-  float offset = vna_expf(s21_offset * (logf(10.0f) / 20.0f));
+#ifndef DT_LITE_SMITH
+  float offset = (mask & SWEEP_APPLY_S21_OFFSET) ? vna_expf(s21_offset * (logf(10.0f) / 20.0f)) : 1.0f;
+#else
+  int navg = (mask & SWEEP_USE_AVG) ? (1 << (L_AVG_MODE > 2 ? 2 : L_AVG_MODE)) : 1;
+#endif
 //  START_PROFILE;
   lcd_set_background(LCD_SWEEP_LINE_COLOR);
   // Wait some time for stable power
@@ -1268,9 +1319,8 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     // CH0:REFLECTION, reset and begin measure
     if (mask & SWEEP_CH0_MEASURE) {
 #ifdef DT_LITE_SMITH
-      if (mask & SWEEP_APPLY_CALIBRATION)
-        cal_interpolate(interpolation_idx, frequency, c_data);
-      sweep_sample_avg(0, delay + st_delay, &data[0]);
+      sweep_sample_avg(0, delay + st_delay, navg, interpolation_idx, frequency,
+                       (mask & SWEEP_APPLY_CALIBRATION) ? c_data : NULL, &data[0]);
       delay = DELAY_CHANNEL_CHANGE;
       if (mask & SWEEP_APPLY_CALIBRATION)
         apply_CH0_error_term(data, c_data);
@@ -1293,9 +1343,8 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     // CH1:TRANSMISSION, reset and begin measure
     if (mask & SWEEP_CH1_MEASURE) {
 #ifdef DT_LITE_SMITH
-      if ((mask & SWEEP_APPLY_CALIBRATION) && !(mask & SWEEP_CH0_MEASURE))
-        cal_interpolate(interpolation_idx, frequency, c_data);
-      sweep_sample_avg(1, delay + st_delay, &data[2]);
+      sweep_sample_avg(1, delay + ((mask & SWEEP_CH0_MEASURE) ? 0 : st_delay), navg, interpolation_idx, frequency,
+                       ((mask & SWEEP_APPLY_CALIBRATION) && !(mask & SWEEP_CH0_MEASURE)) ? c_data : NULL, &data[2]);
       if (mask & SWEEP_APPLY_CALIBRATION)
         apply_CH1_error_term(data, c_data);
 #else
@@ -1319,13 +1368,17 @@ static bool sweep(bool break_on_operation, uint16_t mask)
 #endif
     if (p_sweep < SWEEP_POINTS_MAX){
       if (mask & SWEEP_CH0_MEASURE) {
+#ifndef DT_LITE_SMITH
         if (mask & SWEEP_APPLY_EDELAY_S11) applyEDelay(electrical_delayS11 * frequency, &data[0]); // Apply e-delay
+#endif
         measured[0][p_sweep][0] = data[0];
         measured[0][p_sweep][1] = data[1];
       }
       if (mask & SWEEP_CH1_MEASURE) {
+#ifndef DT_LITE_SMITH
         if (mask & SWEEP_APPLY_EDELAY_S21) applyEDelay(electrical_delayS21 * frequency, &data[2]); // Apply e-delay
         if (mask & SWEEP_APPLY_S21_OFFSET) applyOffset(&data[2], offset);
+#endif
         measured[1][p_sweep][0] = data[2];
         measured[1][p_sweep][1] = data[3];
       }
@@ -1478,8 +1531,12 @@ static uint16_t _f_points;
 static void
 set_frequencies(freq_t start, freq_t stop, uint16_t points)
 {
+  _f_start = start;
+  if (points <= 1) {
+    _f_points = 1; _f_delta = 0; _f_error = 0;
+    return;
+  }
   freq_t span = stop - start;
-  _f_start  = start;
   _f_points = (points - 1);
   _f_delta  = span / _f_points;
   _f_error  = span % _f_points;
@@ -1505,20 +1562,32 @@ VNA_SHELL_FUNCTION(cmd_scan)
   freq_t start, stop;
   uint16_t points = sweep_points;
   if (argc < 2 || argc > 4) {
+#ifdef DT_LITE_SMITH
+    shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
     shell_printf("usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]" VNA_SHELL_NEWLINE_STR);
+#endif
     return;
   }
 
   start = my_atoui(argv[0]);
   stop = my_atoui(argv[1]);
   if (start == 0 || stop == 0 || start > stop) {
+#ifdef DT_LITE_SMITH
+      shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
       shell_printf("frequency range is invalid" VNA_SHELL_NEWLINE_STR);
+#endif
       return;
   }
   if (argc >= 3) {
     points = my_atoui(argv[2]);
     if (points == 0 || points > SWEEP_POINTS_MAX) {
+#ifdef DT_LITE_SMITH
+      shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
       shell_printf("sweep points exceeds range " define_to_STR(SWEEP_POINTS_MAX) VNA_SHELL_NEWLINE_STR);
+#endif
       return;
     }
     sweep_points = points;
@@ -1541,17 +1610,25 @@ VNA_SHELL_FUNCTION(cmd_scan)
 #endif
 
   if ((cal_status & CALSTAT_APPLY) && !(mask&SCAN_MASK_NO_CALIBRATION)) sweep_ch|= SWEEP_APPLY_CALIBRATION;
+#ifndef DT_LITE_SMITH
   if (electrical_delayS11          && !(mask&SCAN_MASK_NO_EDELAY     )) sweep_ch|= SWEEP_APPLY_EDELAY_S11;
   if (electrical_delayS21          && !(mask&SCAN_MASK_NO_EDELAY     )) sweep_ch|= SWEEP_APPLY_EDELAY_S21;
   if (s21_offset                   && !(mask&SCAN_MASK_NO_S21OFFS    )) sweep_ch|= SWEEP_APPLY_S21_OFFSET;
+#endif
 
   if (needInterpolate(start, stop, sweep_points))
     sweep_ch|= SWEEP_USE_INTERPOLATION;
 
+#ifdef DT_LITE_SMITH
+  bool span_changed = (frequency0 != start || frequency1 != stop);
+#endif
   sweep_points = points;
   set_frequencies(start, stop, points);
   if (sweep_ch & (SWEEP_CH0_MEASURE|SWEEP_CH1_MEASURE))
     sweep(false, sweep_ch);
+#ifdef DT_LITE_SMITH
+  usb_paused = true;
+#endif
   pause_sweep();
   // Output data after if set (faster data receive)
   if (mask) {
@@ -1572,6 +1649,17 @@ VNA_SHELL_FUNCTION(cmd_scan)
       }
     }
   }
+#ifdef DT_LITE_SMITH
+  // Sync screen frequency range & push live NanoVNA-Saver / PC scan onto the LCD!
+  if (points >= 2 && (sweep_ch & (SWEEP_CH0_MEASURE | SWEEP_CH1_MEASURE))) {
+    frequency0 = start;
+    frequency1 = stop;
+    if (dt_target_freq < start || dt_target_freq > stop)
+      dt_target_freq = start / 2 + stop / 2;
+    dt_sweep_fresh = true;
+    request_to_redraw(span_changed ? (REDRAW_PLOT | REDRAW_FREQUENCY) : REDRAW_PLOT);
+  }
+#endif
 }
 
 #ifdef ENABLE_SCANBIN_COMMAND
@@ -1612,6 +1700,7 @@ freq_t get_marker_frequency(int marker)
   return markers[marker].frequency;
 }
 
+#ifndef DT_LITE_SMITH
 static void
 update_marker_index(freq_t fstart, freq_t fstop, uint16_t points)
 {
@@ -1639,6 +1728,7 @@ update_marker_index(freq_t fstart, freq_t fstop, uint16_t points)
     set_marker_index(m, idx);
   }
 }
+#endif
 
 #ifdef __DT_UI__
 // True from a completed sweep until what is swept changes. update_frequencies() also asks for
@@ -1660,9 +1750,11 @@ update_frequencies(void)
 
   set_frequencies(start, stop, sweep_points);
 
+#ifndef DT_LITE_SMITH
   update_marker_index(start, stop, sweep_points);
   // set grid layout
   update_grid(start, stop);
+#endif
   // Update interpolation flag
   if (needInterpolate(start, stop, sweep_points))
     cal_status|= CALSTAT_INTERPOLATED;
@@ -1779,8 +1871,12 @@ VNA_SHELL_FUNCTION(cmd_sweep)
     set_sweep_points(value2);
   return;
 usage:
+#ifdef DT_LITE_SMITH
+  shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("usage: sweep {start(Hz)} [stop(Hz)] [points]" VNA_SHELL_NEWLINE_STR \
                "\tsweep {%s} {freq(Hz)}" VNA_SHELL_NEWLINE_STR, sweep_cmd);
+#endif
 }
 
 static void
@@ -2015,6 +2111,7 @@ cal_collect(uint16_t type)
     cal_sweep_points = sweep_points;
   }
   cal_power = current_props._power;
+  current_props._reserved = 0;
 
   cal_status&=calibration_set[type].clr_flag;
   cal_status|=calibration_set[type].set_flag;
@@ -2022,7 +2119,7 @@ cal_collect(uint16_t type)
   src = calibration_set[type].src;
 
   // Run sweep for collect data (use minimum BANDWIDTH_30, or bigger if set)
-  uint8_t bw = config._bandwidth;  // store current setting
+  uint16_t bw = config._bandwidth;  // store current setting (uint16_t: bw can exceed 255!)
   if (bw < BANDWIDTH_100)
     config._bandwidth = BANDWIDTH_100;
 
@@ -2125,10 +2222,17 @@ static void cal_interpolate(int idx, freq_t f, float data[CAL_TYPE_COUNT][2]){
   }
   // Calculate k for linear interpolation
   freq_t span = cal_frequency1 - cal_frequency0;
+#ifdef DT_LITE_SMITH
+  idx = (int)div64_32((uint64_t)(f - cal_frequency0) * (uint64_t)src_points, span, NULL);
+  uint64_t v = (uint64_t)span * (uint32_t)idx + src_points / 2;
+  freq_t src_f0 = cal_frequency0 + div64_32(v, src_points, NULL);
+  freq_t src_f1 = cal_frequency0 + div64_32(v + span, src_points, NULL);
+#else
   idx = (uint64_t)(f - cal_frequency0) * (uint64_t)src_points / span;
   uint64_t v = (uint64_t)span * idx + src_points/2;
   freq_t src_f0 = cal_frequency0 + (v       ) / src_points;
   freq_t src_f1 = cal_frequency0 + (v + span) / src_points;
+#endif
 
   freq_t delta = src_f1 - src_f0;
   // Not need interpolate
@@ -2146,7 +2250,7 @@ static void cal_interpolate(int idx, freq_t f, float data[CAL_TYPE_COUNT][2]){
     }
     // f in next harmonic, need extrapolate from next 2 points
     else {
-      if (idx >= src_points) goto copy_point; // point limit
+      if (idx >= src_points - 1) goto copy_point; // guard cal_data[eterm][idx+1] against OOB!
       idx++;
       k-= 1.0f;
     }
@@ -2213,7 +2317,11 @@ VNA_SHELL_FUNCTION(cmd_cal)
     default:
       break;
   }
+#ifdef DT_LITE_SMITH
+  shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("usage: cal [%s]" VNA_SHELL_NEWLINE_STR, cmd_cal_list);
+#endif
 }
 
 VNA_SHELL_FUNCTION(cmd_save)
@@ -2224,7 +2332,11 @@ VNA_SHELL_FUNCTION(cmd_save)
     request_to_redraw(REDRAW_CAL_STATUS);
     return;
   }
+#ifdef DT_LITE_SMITH
+  shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, "save", SAVEAREA_MAX-1);
+#endif
 }
 
 VNA_SHELL_FUNCTION(cmd_recall)
@@ -2235,7 +2347,11 @@ VNA_SHELL_FUNCTION(cmd_recall)
       shell_printf("Err, default load" VNA_SHELL_NEWLINE_STR);
     return;
   }
+#ifdef DT_LITE_SMITH
+  shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
   shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, "recall", SAVEAREA_MAX-1);
+#endif
 }
 
 static const char * const trc_channel_name[] = {
@@ -2491,11 +2607,18 @@ VNA_SHELL_FUNCTION(cmd_touchcal)
 {
   (void)argc;
   (void)argv;
+#ifdef DT_LITE_SMITH
+  shell_printf("touch UL, LR...");
+  ui_touch_cal_exec();
+  shell_printf(" %d %d %d %d" VNA_SHELL_NEWLINE_STR,
+               config._touch_cal[0], config._touch_cal[1], config._touch_cal[2], config._touch_cal[3]);
+#else
   shell_printf("first touch upper left, then lower right...");
   ui_touch_cal_exec();
   shell_printf("done" VNA_SHELL_NEWLINE_STR \
                "touch cal params: %d %d %d %d" VNA_SHELL_NEWLINE_STR,
                config._touch_cal[0], config._touch_cal[1], config._touch_cal[2], config._touch_cal[3]);
+#endif
   request_to_redraw(REDRAW_ALL);
 }
 
@@ -3091,8 +3214,13 @@ static const VNAShellCommand commands[] =
 #ifdef ENABLE_SCANBIN_COMMAND
     {"scan_bin"    , cmd_scan_bin    , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP},
 #endif
+#ifdef DT_LITE_SMITH
+    {"data"        , cmd_data        , CMD_WAIT_MUTEX},
+    {"frequencies" , cmd_frequencies , CMD_WAIT_MUTEX},
+#else
     {"data"        , cmd_data        , 0},
     {"frequencies" , cmd_frequencies , 0},
+#endif
     {"freq"        , cmd_freq        , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
     {"sweep"       , cmd_sweep       , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #ifndef DT_LITE_SMITH
@@ -3113,7 +3241,11 @@ static const VNAShellCommand commands[] =
 #if defined(__VNA_ENABLE_DAC__) && !defined(DT_LITE_SMITH)
     {"dac"         , cmd_dac         , CMD_RUN_IN_LOAD},
 #endif
+#ifdef DT_LITE_SMITH
+    {"saveconfig"  , cmd_saveconfig  , CMD_WAIT_MUTEX|CMD_RUN_IN_LOAD},
+#else
     {"saveconfig"  , cmd_saveconfig  , CMD_RUN_IN_LOAD},
+#endif
 #ifndef DT_LITE_SMITH
     {"clearconfig" , cmd_clearconfig , CMD_RUN_IN_LOAD},
 #endif
@@ -3145,7 +3277,11 @@ static const VNAShellCommand commands[] =
     {"msg"         , cmd_msg         , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_LOAD},
 #endif
     {"cal"         , cmd_cal         , CMD_WAIT_MUTEX},
+#ifdef DT_LITE_SMITH
+    {"save"        , cmd_save        , CMD_WAIT_MUTEX|CMD_RUN_IN_LOAD},
+#else
     {"save"        , cmd_save        , CMD_RUN_IN_LOAD},
+#endif
     {"recall"      , cmd_recall      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #ifndef DT_LITE_SMITH
     {"trace"       , cmd_trace       , CMD_RUN_IN_LOAD},
@@ -3162,7 +3298,11 @@ static const VNAShellCommand commands[] =
     {"touch"       , cmd_touch       , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI},
     {"release"     , cmd_release     , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI},
 #endif
+#ifdef DT_LITE_SMITH
+    {"vbat"        , cmd_vbat        , CMD_WAIT_MUTEX|CMD_RUN_IN_LOAD},
+#else
     {"vbat"        , cmd_vbat        , CMD_RUN_IN_LOAD},
+#endif
 #ifndef DT_LITE_SMITH
     {"tcxo"        , cmd_tcxo        , CMD_RUN_IN_LOAD},
 #endif
@@ -3354,7 +3494,11 @@ static const VNAShellCommand *VNAShell_parceLine(char *line){
   // Parse and execute line
   shell_nargs = parse_line(line, shell_args, ARRAY_COUNT(shell_args));
   if (shell_nargs > ARRAY_COUNT(shell_args)) {
+#ifdef DT_LITE_SMITH
+    shell_printf("err" VNA_SHELL_NEWLINE_STR);
+#else
     shell_printf("too many arguments, max " define_to_STR(VNA_SHELL_MAX_ARGUMENTS) "" VNA_SHELL_NEWLINE_STR);
+#endif
     return NULL;
   }
   if (shell_nargs > 0) {
@@ -3414,19 +3558,20 @@ static void VNAShell_executeLine(char *line)
     // could hang (issue #80). Those commands wait for the sweep thread, as at any other moment.
     // Every other command still runs straight away. `touch` and `release` have to: the UI waits
     // for the touch to lift inside the sweep thread, so a queued `release` never ran (issue #93).
+#ifndef DT_LITE_SMITH
     if ((cmd_flag & CMD_RUN_IN_UI) && !(cmd_flag & CMD_USE_BUS) && (sweep_mode&SWEEP_UI_MODE)) cmd_flag&=~CMD_WAIT_MUTEX;
-    // Break current sweep operation
-    if (scp->flags & CMD_BREAK_SWEEP) operation_requested|=OP_CONSOLE;
-    // Add function for run on sweep end or on break sweep
+#endif
+    // Add function for run on sweep end or on break sweep (atomic lock prevents lost wakeup!)
     if (cmd_flag & CMD_WAIT_MUTEX) {
+      osalSysLock();
       shell_function = scp->sc_function;
-      // Wait execute command in sweep thread
+      if (scp->flags & CMD_BREAK_SWEEP) operation_requested |= OP_CONSOLE;
       osalThreadEnqueueTimeoutS(&shell_thread, TIME_INFINITE);
-//      do {
-//        chThdSleepMilliseconds(10);
-//      } while (shell_function);
-    } else
+      osalSysUnlock();
+    } else {
+      if (scp->flags & CMD_BREAK_SWEEP) operation_requested |= OP_CONSOLE;
       scp->sc_function(shell_nargs - 1, &shell_args[1]);
+    }
 //  DEBUG_LOG(10, "ok");
   } else if (**shell_args) // unknown command (not empty), ignore <CR>
     shell_printf("%s?" VNA_SHELL_NEWLINE_STR, shell_args[0]);
@@ -3626,6 +3771,16 @@ int main(void)
         else
           chThdSleepMilliseconds(200);
       } while (shell_check_connect());
+#ifdef DT_LITE_SMITH
+      // Auto-resume local VNA sweeps when USB disconnects (only if paused by PC, never disturb Signal Gen!)
+      if (usb_paused && !(sweep_mode & SWEEP_ENABLE)) {
+        osalSysLock();
+        shell_function = cmd_resume;
+        shell_nargs = 1;
+        osalThreadEnqueueTimeoutS(&shell_thread, TIME_INFINITE);
+        osalSysUnlock();
+      }
+#endif
 #endif
     }
     chThdSleepMilliseconds(1000);

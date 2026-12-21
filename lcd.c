@@ -625,6 +625,7 @@ void lcd_read_memory(int x, int y, int w, int h, uint16_t *out) {
   } while(len);
   dmaChannelWaitCompletionRxTx();              // Stop DMA transfer
 #endif
+  while (SPI_IS_BUSY(LCD_SPI));                // Wait final SPI clock before changing baud rate
   SPI_BR_SET(LCD_SPI, LCD_SPI_SPEED);          // restore SPI speed
   LCD_CS_HIGH;                                 // stop read
 }
@@ -702,6 +703,16 @@ void lcd_fill(int x, int y, int w, int h) {
   lcd_setWindow(x, y, w, h, LCD_RAMWR);
   uint32_t len = w * h;
 #ifdef __USE_DISPLAY_DMA__
+#ifdef DT_LITE_SMITH
+  // Fast direct-SPI path for tiny 1..4 px draws (Smith dots, gridlines, thin strokes)
+  if (len <= 4) {
+    do {
+      while (SPI_TX_IS_NOT_EMPTY(LCD_SPI));
+      SPI_WRITE_16BIT(LCD_SPI, background_color);
+    } while (--len);
+    return;
+  }
+#endif
   dmaChannelSetMemory(LCD_DMA_TX, &background_color);
   while(len) {
     uint32_t delta = len > 0xFFFF ? 0xFFFF : len; // DMA can send only 65535 data in one run

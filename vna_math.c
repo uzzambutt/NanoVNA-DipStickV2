@@ -164,6 +164,23 @@ const float sin_table_256[256/4 + 1] = {
 };
 
 // Define SIN table used in FFT and in sin/cos calculations
+#ifdef DT_LITE_SMITH
+// Q16 packed 256-entry quadrant sine table (130 B instead of 260 B; <8e-6 quantization error)
+static const uint16_t sin_table_256_q16[65] = {
+      0,  1608,  3216,  4821,  6424,  8022,  9616, 11204,
+  12785, 14359, 15924, 17479, 19024, 20557, 22078, 23586,
+  25079, 26558, 28020, 29466, 30893, 32303, 33692, 35062,
+  36410, 37736, 39040, 40320, 41576, 42806, 44011, 45190,
+  46341, 47464, 48559, 49624, 50660, 51665, 52639, 53581,
+  54491, 55368, 56212, 57022, 57798, 58538, 59244, 59914,
+  60547, 61145, 61705, 62228, 62714, 63162, 63572, 63944,
+  64277, 64571, 64827, 65043, 65220, 65358, 65457, 65516,
+  65535
+};
+#define SIN_TAB_VAL(i) ((float)sin_table_256_q16[i] * (1.0f / 65535.0f))
+#else
+#define SIN_TAB_VAL(i) SIN_TABLE[i]
+#endif
 // full table size = 1<<SIN_TABLE_N, but in calculations use only first sector
 //         !!! FFT_N must be <= SIN_TABLE_N !!!
 // FFT_SIZE = 1 << FFT_N
@@ -251,8 +268,8 @@ void fft(float array[][2], const uint8_t dir) {
       const uint32_t sector = table_index >> SIN_TABLE_SUB;
       const uint32_t sidx = table_index & ((1<<SIN_TABLE_SUB) - 1); // sin value index
       const uint32_t cidx = (1<<SIN_TABLE_SUB) - sidx;              // cos value index
-      const float sin = SIN_TABLE[sidx];
-      const float cos = SIN_TABLE[cidx];
+      const float sin = SIN_TAB_VAL(sidx);
+      const float cos = SIN_TAB_VAL(cidx);
       float s = sector & 1 ?  cos : sin;                            // Fix digit and values for 90 ... 180 degree
       float c = sector & 1 ? -sin : cos;
       if (!dir) s= -s;
@@ -293,8 +310,9 @@ void vna_sincosf(float angle, float * pSinVal, float * pCosVal) {
   const uint32_t sidx = table_index & ((1<<SIN_TABLE_SUB) - 1);// sin value index in table
   const uint32_t cidx = (1<<SIN_TABLE_SUB) - sidx;             // cos value index in table
   // Linear interpolate sin and cos values in table
-  float s = SIN_TABLE[sidx] + frac * (SIN_TABLE[sidx + 1] - SIN_TABLE[sidx]);
-  float c = SIN_TABLE[cidx] + frac * (SIN_TABLE[cidx - 1] - SIN_TABLE[cidx]);
+  float s0 = SIN_TAB_VAL(sidx), c0 = SIN_TAB_VAL(cidx);
+  float s = s0 + frac * (SIN_TAB_VAL(sidx + 1) - s0);
+  float c = c0 + frac * (SIN_TAB_VAL(cidx - 1) - c0);
   // Swap sin and cos for 1 and 3 sectors
   if (sector & 0b1010) SWAP(float, s, c);
   // Apply sin and cos digit for sectors

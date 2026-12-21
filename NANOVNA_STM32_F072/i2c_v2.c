@@ -33,16 +33,29 @@ void i2c_start(void) {
   i2c_set_timings(STM32_I2C_INIT_T);
 }
 
-// I2C TX only (compact version)
+#define I2C_WAIT_MAX 40000U
+
+static bool i2c_wait_clear(uint32_t mask) {
+  uint32_t t = I2C_WAIT_MAX;
+  while (VNA_I2C->ISR & mask) if (--t == 0) { VNA_I2C->CR1 &= ~I2C_CR1_PE; return false; }
+  return true;
+}
+
+static bool i2c_wait_set(uint32_t mask) {
+  uint32_t t = I2C_WAIT_MAX;
+  while ((VNA_I2C->ISR & mask) == 0) if (--t == 0) { VNA_I2C->CR1 &= ~I2C_CR1_PE; return false; }
+  return true;
+}
+
+// I2C TX only (compact version with bus-hang timeout recovery)
 bool i2c_transfer(uint8_t addr, const uint8_t *w, size_t wn)
 {
-  //if (wn == 0) return false;
-  while(VNA_I2C->ISR & I2C_ISR_BUSY); // wait last transaction
+  if (!i2c_wait_clear(I2C_ISR_BUSY)) return false;
   VNA_I2C->CR1|= I2C_CR1_PE;
   VNA_I2C->CR2 = (addr << I2C_CR2_SADD_7BIT_SHIFT) | (wn << I2C_CR2_NBYTES_SHIFT) | I2C_CR2_AUTOEND | I2C_CR2_START;
   do {
-    while ((VNA_I2C->ISR & (I2C_ISR_TXE|I2C_ISR_NACKF)) == 0);
-    if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}  // NO ASK error
+    if (!i2c_wait_set(I2C_ISR_TXE | I2C_ISR_NACKF)) return false;
+    if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}
     VNA_I2C->TXDR = *w++;
   } while (--wn);
   return true;
@@ -51,27 +64,26 @@ bool i2c_transfer(uint8_t addr, const uint8_t *w, size_t wn)
 // I2C TX and RX variant
 bool i2c_receive(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn)
 {
-  while(VNA_I2C->ISR & I2C_ISR_BUSY); // wait last transaction
+  if (!i2c_wait_clear(I2C_ISR_BUSY)) return false;
   VNA_I2C->CR1|= I2C_CR1_PE;
   if (wn) {
     VNA_I2C->CR2 = (addr << I2C_CR2_SADD_7BIT_SHIFT) | (wn << I2C_CR2_NBYTES_SHIFT);
     if (rn == 0) VNA_I2C->CR2|= I2C_CR2_AUTOEND;
     VNA_I2C->CR2|= I2C_CR2_START;
     do {
-      while ((VNA_I2C->ISR & (I2C_ISR_TXE|I2C_ISR_NACKF)) == 0);
-      if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}  // NO ASK error
+      if (!i2c_wait_set(I2C_ISR_TXE | I2C_ISR_NACKF)) return false;
+      if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}
       VNA_I2C->TXDR = *w++;
     } while (--wn);
   }
 
   if (rn) {
-    while (!(VNA_I2C->ISR & I2C_ISR_TC)); // wait transfer completion if need
+    if (!i2c_wait_set(I2C_ISR_TC)) return false;
     VNA_I2C->CR2 = (addr << I2C_CR2_SADD_7BIT_SHIFT) | (rn << I2C_CR2_NBYTES_SHIFT) | I2C_CR2_RD_WRN;
-    VNA_I2C->CR2|= I2C_CR2_START | I2C_CR2_AUTOEND;   // start transfer
-    //VNA_I2C->CR2|= I2C_CR2_AUTOEND; // important to do it afterwards to do a proper repeated start!
+    VNA_I2C->CR2|= I2C_CR2_START | I2C_CR2_AUTOEND;
     do {
-      while((VNA_I2C->ISR & (I2C_ISR_RXNE|I2C_ISR_NACKF)) == 0);
-      if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}  // NO ASK error
+      if (!i2c_wait_set(I2C_ISR_RXNE | I2C_ISR_NACKF)) return false;
+      if (VNA_I2C->ISR & I2C_ISR_NACKF) {VNA_I2C->CR1 = 0; return false;}
       *r++ = VNA_I2C->RXDR;
     } while (--rn);
   }
